@@ -2,6 +2,7 @@ import {currentUniverse,resolvedCompany} from '../../assets/investment-command-c
 import {marketContextFresh,marketSignature} from '../../assets/market-context.js';
 export const ALERT_VERSION='cc-alerts-v1';
 export const APPROACH_PERCENT=5;
+const SPX_DRAWDOWN_TIERS=[10,5,3];
 export const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9][A-Z0-9.^=-]{0,29}$/.test(s)&&!['constructor','prototype','__proto__'].includes(s);
 export function alertUniverse(data,strategy){
   const stored=Array.isArray(data.holdings)?data.holdings:Object.values(data.holdings||{});
@@ -55,8 +56,17 @@ export function evaluateTicker(item,quote,previous={},now=Date.now()){
   return {state,events,skipped:levelOnlySkipped?'Support ladder needs review after a split':null};
 }
 export function evaluateMarket(context,previous={},now=Date.now()){
-  if(!marketContextFresh(context,now))return {state:previous,events:[],skipped:true};
+  if(!marketContextFresh(context,now)||context.date<previous.date)return {state:previous,events:[],skipped:true};
   const signature=marketSignature(context),events=[];
   if(previous.signature&&previous.version===context.version&&previous.signature!==signature)events.push({type:'market_trend',symbol:'SPX',before:previous.signature,context});
-  return {state:{version:context.version,signature,date:context.date},events};
+  let drawdownPct=previous.drawdownPct;
+  if(context.date>previous.date||!Number.isFinite(drawdownPct)){
+    // Baseline the first close. Each tier re-arms once a later close recovers below it.
+    const tier=Number.isFinite(drawdownPct)&&SPX_DRAWDOWN_TIERS.find(
+      threshold=>drawdownPct+1e-9<threshold&&context.drawdownPct+1e-9>=threshold
+    );
+    if(tier)events.push({type:'market_drawdown',symbol:'SPX',tier,context});
+    drawdownPct=context.drawdownPct;
+  }
+  return {state:{version:context.version,signature,date:context.date,drawdownPct},events};
 }

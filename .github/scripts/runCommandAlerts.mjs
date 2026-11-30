@@ -21,6 +21,7 @@ export function singaporeDigestDay(date){
   return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
 }
 export function eventIdentity(event){
+  if(event.type==='market_drawdown')return [event.type,event.context.date,event.tier];
   return event.type==='daily_drop'?[event.type,event.symbol,event.quote.date,event.tier]:event.type==='market_trend'?[event.type,event.context.date,event.before,event.context.short,event.context.medium,event.context.long,event.context.priceVs200]:[event.type,event.symbol,event.currency,event.levels.map(l=>l.price).sort((a,b)=>b-a)];
 }
 const strategyOf=snap=>snap.data()?.settings?.investmentStrategy||{};
