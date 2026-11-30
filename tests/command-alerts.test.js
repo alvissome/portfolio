@@ -40,6 +40,49 @@ test('alignment without both rising slopes stays pending; later confirmation ale
   const next=evaluateMarket(confirmed,prior.state,Date.parse(confirmed.checkedAt));assert.equal(next.events.length,1);
   assert.equal(evaluateMarket(confirmed,next.state,Date.parse(confirmed.checkedAt)).events.length,0);
 });
+test('SPX peak-drop alerts baseline and re-arm per tier on completed closes',()=>{
+  const c=context();
+  const observations=[
+    ['2026-11-11',2,[]],
+    ['2026-11-12',(1-.97)*100,[3]],
+    ['2026-11-12',4,[]],
+    ['2026-11-13',4,[]],
+    ['2026-11-14',5,[5]],
+    ['2026-11-15',4,[]],
+    ['2026-11-16',10,[10]],
+    ['2026-11-17',11,[]]
+  ];
+  let state={};
+  for(const [date,drawdownPct,tiers] of observations){
+    const checkedAt=date+'T23:00:00Z';
+    const result=evaluateMarket({...c,date,drawdownPct,checkedAt},state,Date.parse(checkedAt));
+    assert.deepEqual(result.events.map(e=>e.tier),tiers);
+    state=result.state;
+  }
+  const checkedAt='2026-11-18T23:00:00Z';
+  assert.equal(evaluateMarket({...c,date:'2026-11-16',drawdownPct:2,checkedAt},state,Date.parse(checkedAt)).state,state);
+  const next=evaluateMarket({...c,date:'2026-11-18',drawdownPct:4,checkedAt},state,Date.parse(checkedAt));
+  const recross=evaluateMarket({...c,date:'2026-11-19',drawdownPct:5,checkedAt:'2026-11-19T23:00:00Z'},next.state,Date.parse('2026-11-19T23:00:00Z'));
+  assert.deepEqual(recross.events.map(e=>e.tier),[5]);
+});
+test('existing trend state baselines drawdown and both SPX alert types share a digest',()=>{
+  const c=context();
+  const {drawdownPct,...legacy}=evaluateMarket(c,{},now).state;
+  const state=evaluateMarket({...c,drawdownPct:4},legacy,now).state;
+  assert.equal(state.drawdownPct,4);
+  const checkedAt='2026-11-17T23:00:00Z';
+  const next={...c,date:'2026-11-17',checkedAt,short:'bearish',drawdownPct:6};
+  const {events}=evaluateMarket(next,state,Date.parse(checkedAt));
+  assert.deepEqual(events.map(e=>e.type),['market_trend','market_drawdown']);
+  assert.deepEqual(eventIdentity(events[1]),['market_drawdown','2026-11-17',5]);
+  const {subject,html,text}=renderAlertEmail({events,context:next,createdAt:checkedAt});
+  assert.match(subject,/2 alerts · SPX$/);
+  assert.equal((html.match(/>SPX<\/h2>/g)||[]).length,1);
+  for(const body of [html,text]){
+    assert.match(body,/SPX trend changed/);
+    assert.match(body,/6\.00% below the 52-week closing peak · reached the 5% threshold/);
+  }
+});
 test('stale, malformed or future SPX data is visibly unavailable',()=>{
   const c=context();assert.ok(marketContextFresh(c,now));assert.ok(!marketContextFresh(c,now+6*86400000));assert.ok(!marketContextFresh({...c,slopes:null},now));
   assert.equal(marketText({...c,checkedAt:new Date(now+3600000).toISOString()},now),'SPX context unavailable or stale');

@@ -2,10 +2,12 @@ import {marketText,MARKET_LABELS,marketContextFresh} from '../../assets/market-c
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const number=n=>Number(n).toLocaleString('en-SG',{minimumFractionDigits:2,maximumFractionDigits:2});
 const stamp=t=>new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true}).format(new Date(t))+' SGT';
-const labels={market_trend:'SPX trend changed',support_approach:'Approaching support',support_hit:'New support reached',daily_drop:'Large daily drop'};
+const labels={market_trend:'SPX trend changed',market_drawdown:'SPX peak-drop threshold reached',support_approach:'Approaching support',support_hit:'New support reached',daily_drop:'Large daily drop'};
 const appURL='https://alvissome.github.io/portfolio/#/';
 const levels=e=>(e.levels||[]).map(l=>l.key.toUpperCase()+' '+e.currency+' '+number(l.price)).join(' · ');
+const drawdownDetail=e=>`${e.context.drawdownPct.toFixed(2)}% below the 52-week closing peak · reached the ${e.tier}% threshold`;
 function eventText(e){
+  if(e.type==='market_drawdown')return drawdownDetail(e)+'.';
   if(e.type==='market_trend')return 'SPX trend changed. '+marketText(e.context,Date.parse(e.context.checkedAt));
   if(e.type==='daily_drop')return `${e.symbol}: ${e.dropPct.toFixed(2)}% today, crossing the ${e.tier}% drop threshold. ${e.currency} ${number(e.quote.price)} vs previous close ${number(e.quote.previousClose)}.`;
   return `${e.symbol}: ${labels[e.type]}. ${levels(e)}. Price ${e.currency} ${number(e.quote.price)}${e.type==='support_approach'?`, ${e.distancePct.toFixed(2)}% above support`:''}.`;
@@ -13,7 +15,7 @@ function eventText(e){
 export function renderAlertEmail({events,context,createdAt,demo=false}){
   if(!Array.isArray(events)||!events.length)throw Error('INVALID_ALERT_EMAIL');
   const now=Date.parse(createdAt),fresh=marketContextFresh(context,now);
-  const sectionOrder=['market_trend','support_hit','support_approach','daily_drop'];
+  const sectionOrder=['market','support_hit','support_approach','daily_drop'];
   const marketRank=e=>/\.HK$/i.test(e.symbol)?1:/\.SI$/i.test(e.symbol)?2:/^[A-Z]+(?:[-.][A-Z])?$/i.test(e.symbol)&&e.currency==='USD'?0:3;
   const depth=e=>Math.max(0,...(e.levels||[]).map(l=>Number(String(l.key).match(/\d+$/)?.[0])||0));
   const compare=(a,b)=>{
@@ -22,22 +24,22 @@ export function renderAlertEmail({events,context,createdAt,demo=false}){
   };
   const sections=sectionOrder.map(type=>{
     const groups=new Map();
-    for(const event of events.filter(e=>e.type===type).sort(compare)){
+    for(const event of events.filter(e=>type==='market'?e.type==='market_trend'||e.type==='market_drawdown':e.type===type).sort(compare)){
       if(!groups.has(event.symbol))groups.set(event.symbol,[]);
       groups.get(event.symbol).push(event);
     }
     return {type,groups};
   }).filter(section=>section.groups.size);
-  const tickers=[...new Set(sections.flatMap(({type,groups})=>type==='market_trend'?[]:[...groups.keys()]))];
+  const tickers=[...new Set(sections.flatMap(({type,groups})=>type==='market'?[]:[...groups.keys()]))];
   const title=demo?'Your investment alerts, at a glance':'Your daily investment alerts';
   const preview=sections.flatMap(({groups})=>[...groups.values()].flat()).map(eventText).join(' · ').slice(0,180);
-  const heading=type=>type==='daily_drop'?'Large daily drops':labels[type];
+  const heading=type=>type==='market'?'SPX alerts':type==='daily_drop'?'Large daily drops':labels[type];
   const cards=sections.map(({type,groups})=>`<tr><td style="padding:4px 28px 10px;"><h2 style="margin:0;font-size:18px;color:#172b4d;">${esc(heading(type))}</h2></td></tr>`+[...groups].map(([symbol,group])=>{
     const observed=group.find(e=>e.quote),quote=observed?.quote,currency=observed?.currency;
     const metric=quote?`${currency} ${number(quote.price)}`:fresh?MARKET_LABELS[context.medium]:'Context unavailable';
     const lines=group.map(e=>{
-      const color=['daily_drop','support_hit'].includes(e.type)?'#b42318':'#175c4b';
-      const detail=e.type==='daily_drop'?`${e.dropPct.toFixed(2)}% today · crossed −${e.tier}%`:e.type==='support_approach'?`${e.distancePct.toFixed(2)}% above ${levels(e)}`:e.type==='support_hit'?levels(e):'Alignment, slope confirmation or position against the 200 SMA changed.';
+      const color=['daily_drop','support_hit','market_drawdown'].includes(e.type)?'#b42318':'#175c4b';
+      const detail=e.type==='market_drawdown'?drawdownDetail(e):e.type==='daily_drop'?`${e.dropPct.toFixed(2)}% today · crossed −${e.tier}%`:e.type==='support_approach'?`${e.distancePct.toFixed(2)}% above ${levels(e)}`:e.type==='support_hit'?levels(e):'Alignment, slope confirmation or position against the 200 SMA changed.';
       return `<li style="margin:5px 0;color:#576174;"><strong style="color:${color};">${esc(labels[e.type])}</strong> · ${esc(detail)}</li>`;
     }).join('');
     const e=group.find(event=>event.news);
@@ -51,6 +53,6 @@ export function renderAlertEmail({events,context,createdAt,demo=false}){
   }).join('\n\n')).join('\n\n');
   const text=(demo?'DESIGN PREVIEW — ILLUSTRATIVE DATA\n\n':'')+title+'\n'+stamp(createdAt)+'\n\n'+marketText(context,now)+'\n\n'+groupsText+'\n\nOpen command centre: '+appURL+'\nPause in Command Centre → Email alerts.';
   const listed=tickers.slice(0,5).join(', ')+(tickers.length>5?' +'+(tickers.length-5):'');
-  const subject=(demo?'[Preview] ':'[Command Centre] ')+'Daily digest · '+events.length+(events.length===1?' alert':' alerts')+(listed?' · '+listed:'')+(sections.some(section=>section.type==='market_trend')?' · SPX':'');
+  const subject=(demo?'[Preview] ':'[Command Centre] ')+'Daily digest · '+events.length+(events.length===1?' alert':' alerts')+(listed?' · '+listed:'')+(sections.some(section=>section.type==='market')?' · SPX':'');
   return {subject,...(new TextEncoder().encode(html).length<=95000?{html}:{}),text};
 }
