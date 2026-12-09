@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {decimal} from './reconcile.mjs';
 
 const investmentMain='Investment Main';
 
@@ -16,6 +17,33 @@ export function describePilotCreate(preview) {
     ibkrCommission,ibkrTax,expectedBrokerCashEffect,reference:`IBKR:${executionKey}`};
   const approvalDigest=createHash('sha256').update(JSON.stringify(payload)).digest('hex');
   return {executionKey,approvalDigest,payload};
+}
+
+function toScale(amount,scale,round=false) {
+  const normalized=decimal(amount);
+  const [whole,fraction='']=normalized.replace(/^-/,'').split('.');
+  const padded=fraction.padEnd(scale+1,'0');
+  if (!round && fraction.length>scale) throw Error('Position precision exceeds pilot support.');
+  const units=BigInt(whole+padded.slice(0,scale))+
+    (round && padded[scale]>='5'?1n:0n);
+  return normalized.startsWith('-')?-units:units;
+}
+
+export function checkPilotSideEffects(payload,before,after) {
+  if ([before,after].some(row=>row?.portfolio!==payload.portfolio || row.symbol!==payload.symbol ||
+    row.exchange!==payload.exchange || row.currency!==payload.currency)) {
+    return {holdingsMatched:false,cashMatched:false};
+  }
+  function matches(field,target,scale,round) {
+    try {
+      return toScale(after[field],scale,round)-toScale(before[field],scale,round)===toScale(target,scale,round);
+    } catch {
+      return false;
+    }
+  }
+  const quantity=payload.side==='BUY'?payload.shares:'-'+payload.shares;
+  return {holdingsMatched:matches('shares',quantity,8,false),
+    cashMatched:matches('cash',payload.expectedBrokerCashEffect,2,true)};
 }
 
 // The caller supplies a private durable journal and a verified provider
