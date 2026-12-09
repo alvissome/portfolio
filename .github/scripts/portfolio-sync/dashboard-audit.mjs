@@ -139,3 +139,26 @@ export async function reconcileDashboardHoldings(client,tools,labelsResult,csv,{
   }
   return report;
 }
+
+export function previewDashboardRefresh(report) {
+  const rows=[];
+  for (const portfolio of report.portfolios) {
+    if (portfolio.status!=='observed') continue;
+    for (const holding of portfolio.holdings) {
+      if (holding.status!=='observed') continue;
+      const inventory={};
+      for (const field of ['nativeCurrency','quantity','nativeCost','nativeClose']) {
+        const item=holding.fields[field];
+        if (item?.status==='matched') inventory[field]=item.mcp;
+      }
+      const exportEvidence={};
+      for (const field of ['baseCost','baseValue','baseProfitWithDividends','dividendPercent']) {
+        const item=holding.fields[field];
+        if (item?.export!==null && item?.export!==undefined) exportEvidence[field]=item.export;
+      }
+      rows.push({portfolio:portfolio.label,listing:holding.listing,inventory,exportEvidence,
+        review:Object.entries(holding.fields).filter(([,item])=>item.status!=='matched').map(([field])=>field)});
+    }
+  }
+  return {capturedOn:report.capturedOn,status:'preview-only',rows};
+}

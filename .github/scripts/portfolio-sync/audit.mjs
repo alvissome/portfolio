@@ -1,6 +1,6 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
-import {auditDashboardHoldings,reconcileDashboardHoldings} from './dashboard-audit.mjs';
+import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from './dashboard-audit.mjs';
 import {previewPilotTrade} from './pilot-preview.mjs';
 import {retrieveFlex} from './flex.mjs';
 import {inspectStocksCafeTransactions,readStocksCafePilotTrades} from './stockscafe-transactions.mjs';
@@ -66,7 +66,8 @@ async function main() {
           const capturedOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',dateStyle:'short'}).format(new Date());
           const csv=await readFile(values['holdings-baseline'],'utf8');
           const report=await reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn});
-          await writeFile(values['holdings-diff'],JSON.stringify(report,null,2)+'\n',{flag:'wx',mode:0o600});
+          const preview=previewDashboardRefresh(report);
+          await writeFile(values['holdings-diff'],JSON.stringify({...report,preview},null,2)+'\n',{flag:'wx',mode:0o600});
           console.log('Private holdings comparison saved.');
           return;
         }

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {auditDashboardHoldings,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openPilotJournal} from '../.github/scripts/portfolio-sync/pilot-journal.mjs';
+import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
 import {summarizeCreateSchema} from '../.github/scripts/portfolio-sync/stockscafe-schema-check.mjs';
-import {describePilotCreate,runPilotCreate} from '../.github/scripts/portfolio-sync/stockscafe-create-pilot.mjs';
+import {checkPilotSideEffects,describePilotCreate,runPilotCreate} from '../.github/scripts/portfolio-sync/stockscafe-create-pilot.mjs';
 
 const preview={
   status:'candidate-for-review',portfolio:'Investment Main',
@@ -93,6 +97,10 @@ test('same-date comparison keeps export-only costs and flags an MCP quantity dif
   assert.deepEqual(fields.quantity,{export:'3',mcp:'4',status:'different'});
   assert.deepEqual(fields.baseCost,{export:'39',mcp:null,status:'mcp-unverified'});
   assert.deepEqual(fields.valuationDate,{export:null,mcp:null,status:'export-unverified'});
+  const first=previewDashboardRefresh(result).rows[0];
+  assert.equal(first.inventory.quantity,undefined);
+  assert.equal(first.inventory.nativeClose,'12');
+  assert.equal(first.exportEvidence.baseCost,'39');
   await assert.rejects(reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn:'2026-12-10'}),/different date/);
 });
 
@@ -106,4 +114,45 @@ test('create schema audit reports only recognized create inputs and suppresses p
     {field:'addtocashtransactions',required:false,type:'boolean'}]);
   assert.equal(result[0].otherRequired,1);
   assert.doesNotMatch(JSON.stringify(result),/private|delete/);
+});
+
+test('create schema resolves nullable references and safe cash defaults',()=>{
+  const [tool]=summarizeCreateSchema([{name:'add_transaction',inputSchema:{
+    required:['portfolio'],properties:{
+      portfolio:{$ref:'#/$defs/Portfolio'},
+      shares:{anyOf:[{type:'number'},{type:'null'}]},
+      updateCash:{type:['null','boolean'],default:false}
+    },$defs:{Portfolio:{oneOf:[{type:'integer'},{type:'string'}]}}
+  }}]);
+  assert.deepEqual(tool.inputs,[
+    {field:'portfolio',required:true,type:'integer | string'},
+    {field:'shares',required:false,type:'null | number'},
+    {field:'updatecash',required:false,type:'boolean | null',default:false}
+  ]);
+});
+
+test('a disk journal blocks duplicate creates across reopened handlers',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'stockscafe-journal-'));
+  try {
+    const {executionKey,approvalDigest,payload}=describePilotCreate(preview);
+    const first=await openPilotJournal(directory), reopened=await openPilotJournal(directory);
+    const claim={approvalDigest,reference:payload.reference};
+    const results=await Promise.all([first.claim(executionKey,claim),reopened.claim(executionKey,claim)]);
+    assert.equal(results.filter(Boolean).length,1);
+    await first.complete(executionKey,'demo-id');
+    assert.equal(await reopened.claim(executionKey,claim),false);
+  } finally {
+    await rm(directory,{recursive:true,force:true});
+  }
+});
+
+test('pilot readback requires both the position change and the broker cash movement',()=>{
+  const {payload}=describePilotCreate(preview);
+  const before={portfolio:payload.portfolio,exchange:'USX',symbol:'DEMO',currency:'USD',shares:'1',cash:'500'};
+  assert.deepEqual(checkPilotSideEffects(payload,before,{...before,shares:'3',cash:'198.91'}),
+    {holdingsMatched:true,cashMatched:true});
+  assert.deepEqual(checkPilotSideEffects(payload,before,{...before,shares:'3',cash:'500'}),
+    {holdingsMatched:true,cashMatched:false});
+  assert.deepEqual(checkPilotSideEffects(payload,before,{...before,shares:'3',cash:'198.91',currency:'SGD'}),
+    {holdingsMatched:false,cashMatched:false});
 });
