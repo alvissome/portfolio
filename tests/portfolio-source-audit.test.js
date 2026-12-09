@@ -150,9 +150,25 @@ test('StocksCafe portfolio audit calls each declared scope and never counts an u
     ['get_portfolio_summary',{inputSchema:{properties:{}}}]
   ]);
   const labels={structuredContent:{labels:Array.from({length:5},(_,i)=>({id:'id-'+i,name:'fixture-'+i}))}};
-  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels),{scopeConfirmed:true,holdings:5,cash:4});
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels),{labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:4});
   assert.equal(calls.length,5);
   assert.ok(calls.every(([name])=>name==='get_holdings'));
-  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools),{scopeConfirmed:false,holdings:0,cash:0});
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools),{labelsRecognized:0,scopeConfirmed:false,holdings:0,cash:0});
   assert.equal(calls.length,5);
+});
+
+test('scoped labels can come from nested JSON or fenced MCP text',async()=>{
+  const portfolio={data:{portfolio_labels:Array.from({length:5},(_,i)=>({
+    portfolio_label_id:'private-'+i,label_name:'fixture-'+i
+  }))}};
+  const labels={content:[{type:'text',text:'```json\n'+JSON.stringify(portfolio)+'\n```'}]};
+  const tools=new Map([['get_holdings',{inputSchema:{properties:{portfolio_label_ids:{type:'array',items:{type:'string'}}}}}]]);
+  const calls=[];
+  const client={read:async(name,args)=>{
+    calls.push(args.portfolio_label_ids);
+    return {structuredContent:{holdings:[{symbol:'XYZ',shares:'1'}]}};
+  }};
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels),
+    {labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:0});
+  assert.deepEqual(calls,[['private-0'],['private-1'],['private-2'],['private-3'],['private-4']]);
 });

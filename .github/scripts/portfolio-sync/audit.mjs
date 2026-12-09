@@ -54,7 +54,7 @@ async function main() {
       logCoverage('StocksCafe',inspectStocksCafeResults(...data));
       const scoped=await inspectStocksCafePortfolioCoverage(client,tools,labels);
       if (scoped.scopeConfirmed) console.log(`StocksCafe scoped evidence: holdings ${scoped.holdings}/5; cash balance ${scoped.cash}/5.`);
-      else console.log('StocksCafe scoped evidence: expected five portfolio labels could not be confirmed.');
+      else console.log(`StocksCafe scoped evidence: recognized ${scoped.labelsRecognized} portfolio labels; expected five.`);
     } finally {
       await client.close();
     }

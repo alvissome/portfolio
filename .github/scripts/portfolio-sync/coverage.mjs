@@ -40,7 +40,9 @@ function dataPayloads(result) {
   for (const block of Array.isArray(result?.content) ? result.content : []) {
     if (block?.type!=='text' || typeof block.text!=='string') continue;
     try {
-      payloads.push(JSON.parse(block.text));
+      const raw=block.text.trim();
+      const fenced=/^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(raw);
+      payloads.push(JSON.parse(fenced?.[1]??raw));
     } catch {
       // An opaque text response is insufficient evidence of field coverage.
     }
@@ -50,16 +52,20 @@ function dataPayloads(result) {
 
 function portfolioLabels(result) {
   const unique=new Map();
+  function labelLists(payload,depth=0) {
+    if (!payload || typeof payload!=='object' || depth>6) return [];
+    if (Array.isArray(payload)) return [payload];
+    return Object.entries(payload).flatMap(([key,value])=>
+      ['labels','portfolios','portfoliolabels','allowedportfolios','allowedportfoliolabels','data','result','items']
+        .includes(normalize(key)) ? labelLists(value,depth+1) : []);
+  }
   for (const payload of dataPayloads(result)) {
-    const lists=Array.isArray(payload) ? [payload] : Object.entries(payload)
-      .filter(([key,value])=>['labels','portfolios','portfoliolabels'].includes(normalize(key)) && Array.isArray(value))
-      .map(([,value])=>value);
-    for (const list of lists) {
+    for (const list of labelLists(payload)) {
       for (const entry of list) {
         const fields=new Map(Object.entries(typeof entry==='string' ? {label:entry} : entry||{})
           .map(([key,value])=>[normalize(key),value]));
-        const label=fields.get('label') ?? fields.get('name') ?? fields.get('portfoliolabel') ?? fields.get('portfolioname');
-        const id=fields.get('id') ?? fields.get('portfolioid') ?? fields.get('labelid');
+        const label=fields.get('label') ?? fields.get('name') ?? fields.get('portfoliolabel') ?? fields.get('portfolioname') ?? fields.get('labelname') ?? fields.get('displayname');
+        const id=fields.get('id') ?? fields.get('portfolioid') ?? fields.get('labelid') ?? fields.get('portfoliolabelid');
         if (typeof label==='string' && label.trim()) {
           const existing=unique.get(label);
           if (existing?.id!=null && id!=null && existing.id!==id) return [];
@@ -68,7 +74,9 @@ function portfolioLabels(result) {
       }
     }
   }
-  return [...unique.values()];
+  const labels=[...unique.values()];
+  const ids=labels.map(({id})=>id).filter(id=>id!=null);
+  return new Set(ids).size===ids.length ? labels : [];
 }
 
 function scopeArguments(tool, {label,id}) {
@@ -86,7 +94,7 @@ function scopeArguments(tool, {label,id}) {
 
 export async function inspectStocksCafePortfolioCoverage(client,tools,labelsResult) {
   const portfolios=portfolioLabels(labelsResult);
-  const totals={scopeConfirmed:portfolios.length===5,holdings:0,cash:0};
+  const totals={labelsRecognized:portfolios.length,scopeConfirmed:portfolios.length===5,holdings:0,cash:0};
   if (!totals.scopeConfirmed) return totals;
   for (const portfolio of portfolios) {
     const results=[];
