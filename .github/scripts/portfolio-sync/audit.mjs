@@ -12,6 +12,24 @@ import {compareLiveTradeEvidence,inspectFlexTradeReport,validDate} from './trade
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
 import {describeStocksCafeScope,inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from './coverage.mjs';
 
+const comparisonFailures=new Map([
+  ['The broker snapshot or report window requires review.','broker-snapshot-validation'],
+  ['Broker account or listing evidence is ambiguous.','broker-account-or-listing'],
+  ['Ambiguous broker cash breakout.','broker-cash-breakout'],
+  ['The private six-portfolio holdings preview is required.','recorder-holdings-header'],
+  ['Incomplete StocksCafe holding row.','recorder-holding-row'],
+  ['Invalid scoped StocksCafe holding.','recorder-holding-validation'],
+  ['Duplicate listing in a StocksCafe scope.','recorder-duplicate-listing'],
+  ['StocksCafe capture date or full six-label scope is unverified.','recorder-date-or-scope']
+]);
+
+function singaporeCaptureDate() {
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',year:'numeric',month:'2-digit',day:'2-digit'})
+    .formatToParts(new Date());
+  const fields=Object.fromEntries(parts.map(({type,value})=>[type,value]));
+  return `${fields.year}-${fields.month}-${fields.day}`;
+}
+
 function logCoverage(source,coverage) {
   const status = present => present ? 'observed' : 'unverified';
   console.log(`${source} coverage: holdings ${status(coverage.holdings)}; cash balance ${status(coverage.cash)}.`);
@@ -67,29 +85,34 @@ async function main() {
       }
       if (values.source==='dashboard-continuity') {
         let stage='IBKR Flex snapshot';
+        let broker;
         try {
           const snapshot=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID});
           if (snapshot.format!=='csv') throw Error('The broker dashboard check requires a Flex CSV.');
-          const {asOf}=parseFlexSnapshot(snapshot.body);
+          broker=parseFlexSnapshot(snapshot.body);
           stage='StocksCafe scoped holdings';
-          const capturedOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',dateStyle:'short'}).format(new Date());
+          const capturedOn=singaporeCaptureDate();
           const holdingsCsv=await readDashboardHoldingsBaseline(client,tools,labels,capturedOn);
           stage='holdings and cash comparison';
-          const report=previewBrokerDashboard({snapshotCsv:snapshot.body,holdingsCsv,through:asOf});
+          const report=previewBrokerDashboard({snapshotCsv:snapshot.body,holdingsCsv,through:broker.asOf});
           console.log('Dashboard continuity audit: '+JSON.stringify({
             fullHoldingsScope:true,investmentQuantitiesAgree:!report.reviewRequired,
             retirementHoldingsObserved:report.retirement.length>0,
             brokerNativeCashObserved:Object.keys(report.brokerNativeCash).length>0
           }));
         } catch (error) {
-          console.error('Dashboard continuity audit stopped at '+stage+'.');
+          console.error('Dashboard continuity audit stopped: '+JSON.stringify({
+            stage,validation:comparisonFailures.get(error?.message)??'unclassified',
+            ...(broker&&{brokerReportDateObserved:!!broker.asOf,brokerPositionRowsObserved:broker.holdings.length>0,
+              brokerCashRowsObserved:broker.cash.length>0,brokerValidationIssuesObserved:broker.issues.length>0})
+          }));
           throw error;
         }
         return;
       }
       if (values.source==='dashboard-holdings') {
         if (compareHoldings) {
-          const capturedOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',dateStyle:'short'}).format(new Date());
+          const capturedOn=singaporeCaptureDate();
           const csv=await readFile(values['holdings-baseline'],'utf8');
           const report=await reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn});
           const preview=previewDashboardRefresh(report);
