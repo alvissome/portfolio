@@ -34,7 +34,10 @@ async function scopedDashboardHoldings(client,tools,portfolios) {
   for (const portfolio of portfolios) {
     for (const {args} of scopeCandidates(tools.get('get_holdings'),portfolio)) {
       const payload=await client.read('get_holdings',args).catch(()=>null);
-      const rows=rowsWithPositions(partitionByPortfolio(payload,[portfolio]).get(portfolio));
+      // MCP can return the same holdings as structured data and JSON text.
+      const structured=payload?.structuredContent;
+      const response=structured && typeof structured==='object' ? {structuredContent:structured} : payload;
+      const rows=rowsWithPositions(partitionByPortfolio(response,[portfolio]).get(portfolio));
       if (!rows.length) continue;
       groups.set(portfolio.label,rows);
       break;

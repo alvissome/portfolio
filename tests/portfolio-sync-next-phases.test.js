@@ -266,12 +266,19 @@ test('live dashboard baseline requires the six selected labels and scoped row ev
   const labels=['Investment Main','Investment (TOS)','Investment HK','Investment SG','| CPF-IS','| CPF-SRS']
     .map((labelName,index)=>({labelName,labelId:index+1}));
   const tools=new Map([['get_holdings',{inputSchema:{properties:{portfolio:{type:'integer'}}}}]]);
-  const client={read:async (_name,{portfolio})=>({structuredContent:{holdings:[
-    {labelIds:[portfolio],symbol:'DEMO',shares:1,exchange:'USX',currency:'USD'}
-  ]}})};
+  let repeatHolding=false;
+  const client={read:async (_name,{portfolio})=>{
+    const holding={labelIds:[portfolio],symbol:'DEMO',shares:1,exchange:'USX',currency:'USD'};
+    const structuredContent={holdings:repeatHolding ? [holding,holding] : [holding]};
+    const content=[{type:'text',text:JSON.stringify(structuredContent)}];
+    return portfolio===1 ? {content} : {structuredContent,content};
+  }};
   const baseline=await readDashboardHoldingsBaseline(client,tools,{structuredContent:{labels}},'2026-12-09');
   assert.equal(baseline.split('\n').length,7);
   assert.match(baseline,/"Investment \(TOS\)","2026-12-09"/);
+  repeatHolding=true;
+  const repeated=await readDashboardHoldingsBaseline(client,tools,{structuredContent:{labels}},'2026-12-09');
+  assert.equal(repeated.split('\n').length,13);
   await assert.rejects(readDashboardHoldingsBaseline(client,tools,{structuredContent:{labels:labels.slice(0,5)}},
     '2026-12-09'),/scope is incomplete/);
 });
