@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {previewBrokerDashboard} from '../.github/scripts/portfolio-sync/broker-dashboard.mjs';
 import {previewPilotTrade} from '../.github/scripts/portfolio-sync/pilot-preview.mjs';
 import {compareLiveTradeEvidence,dryRunTrades} from '../.github/scripts/portfolio-sync/trade-dry-run.mjs';
 
@@ -83,4 +84,29 @@ test('pilot preview checks the saved IDs first and proposes only a uniquely abse
   assert.equal(report.candidate.stocksCafeCashEffectVerified,false);
   assert.equal(preview([fill,more],[{...existing,id:'different-fixture'}]).status,'verified-mapping-needs-review');
   assert.equal(preview([fill,more,more]).status,'ambiguous-trade-evidence');
+});
+
+test('broker dashboard replay uses IBKR inventory while grouping legacy labels and preserving CPF/SRS',()=>{
+  const snapshotCsv=[
+    'ClientAccountID,CurrencyPrimary,ListingExchange,Symbol,Conid,AssetClass,ReportDate,Quantity,PositionValue',
+    'demo,USD,NYSE,DEMO,1,STK,20261117,3,450',
+    'ClientAccountID,CurrencyPrimary,LevelOfDetail,ToDate,EndingCash,EndingSettledCash',
+    'demo,USD,Currency,20261117,1000,1000'
+  ].join('\n');
+  const tradeCsv=[fields,fill].map(row=>row.join(',')).join('\n');
+  const labels=['Investment Main','Investment (TOS)','Investment SG','Investment HK','CPF-SRS','CPF-IS'];
+  const holdingsCsv=['Portfolio,ExportCapturedSGT,Exchange,Symbol,Currency,Shares',
+    ...labels.map((label,index)=>[label,'2026-11-19','USX',index<2?'DEMO':'OTHER'+index,'USD',index<2?2:1].join(','))
+  ].join('\n');
+  const result=previewBrokerDashboard({snapshotCsv,tradeCsv,holdingsCsv,through:'2026-11-18'});
+  const match=result.investment.find(row=>row.ticker==='DEMO');
+  assert.equal(match.brokerShares,4);
+  assert.equal(match.recordedShares,4);
+  assert.equal(match.status,'matched');
+  assert.equal(result.brokerNativeCash.USD,'849.93');
+  assert.equal(result.appliedExecutions,1);
+  assert.equal(result.retirement.length,2);
+  assert.equal(result.investment.some(row=>row.ticker==='OTHER5'),false);
+  assert.equal(result.reviewRequired,true);
+  assert.throws(()=>previewBrokerDashboard({snapshotCsv,holdingsCsv,through:'2026-11-18'}),/Fill evidence/);
 });

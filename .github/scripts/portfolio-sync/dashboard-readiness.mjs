@@ -80,6 +80,20 @@ export function compareBrokerCashEvidence(cashEvidence,bridge,capturedOn) {
   return {status:mismatches.length?'different':'matched',through:bridge.through,mismatches};
 }
 
+function selectCash(account,cash,nativeBrokerCash,capturedOn) {
+  if (account==='cash') {
+    if (nativeBrokerCash?.status!=='matched' || !['matched','different'].includes(cash?.status)) {
+      return {status:'held-for-review'};
+    }
+    return {status:'candidate',cashSgd:cash.cashViewSgd,capturedOn,brokerThrough:nativeBrokerCash.through,
+      source:'StocksCafe cash view corroborated in native currency by IBKR',
+      exportDifferenceSgd:cash.differenceSgd};
+  }
+  if (cash?.status!=='matched') return {status:'held-for-review'};
+  return {status:'candidate',cashSgd:cash.cashViewSgd,capturedOn,
+    source:'StocksCafe cash view and holdings export agree'};
+}
+
 export function dashboardRefreshReadiness(report,cashEvidence,brokerCashEvidence) {
   const portfolios=new Map(report.portfolios.map(row=>[row.label,row]));
   if (portfolios.size!==report.portfolios.length) throw Error('Duplicate dashboard source portfolio.');
@@ -98,9 +112,11 @@ export function dashboardRefreshReadiness(report,cashEvidence,brokerCashEvidence
       baseFields.every(key=>holding.fields[key]?.status==='matched'));
     const hasVerifiedValuationTime=hasCompleteInventory && holdings.every(holding=>
       holding.fields.valuationDate?.status==='matched');
+    const cash=compareDashboardCash(cashEvidence,labels,report.capturedOn);
+    const nativeBrokerCash=account==='cash' ? compareBrokerCashEvidence(cashEvidence,brokerCashEvidence,report.capturedOn) : undefined;
+    const cashPreview=selectCash(account,cash,nativeBrokerCash,report.capturedOn);
     return {account:ACCOUNT_NAMES[account],missingScopes,hasCompleteInventory,hasVerifiedBaseValues,
-      hasVerifiedValuationTime,cash:compareDashboardCash(cashEvidence,labels,report.capturedOn),
-      ...(account==='cash'?{nativeBrokerCash:compareBrokerCashEvidence(cashEvidence,brokerCashEvidence,report.capturedOn)}:{})};
+      hasVerifiedValuationTime,cash,cashPreview,...(account==='cash'?{nativeBrokerCash}:{})};
   });
   return {status:'preview-only',accounts};
 }
