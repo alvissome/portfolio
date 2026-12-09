@@ -6,7 +6,7 @@ on:
         description: "Read-only connection to verify"
         type: choice
         default: both
-        options: [both, stockscafe, ibkr, ibkr-trades]
+        options: [both, stockscafe, ibkr, ibkr-trades, stockscafe-trades]
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
         run: node .github/scripts/portfolio-sync/audit.mjs --source "$AUDIT_SOURCE"
         env:
           AUDIT_SOURCE: ${{ inputs.source }}
-          STOCKSCAFE_MCP_READ_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'stockscafe') && secrets.STOCKSCAFE_MCP_READ_TOKEN || '' }}
-          IBKR_FLEX_TOKEN: ${{ inputs.source != 'stockscafe' && secrets.IBKR_FLEX_TOKEN || '' }}
+          STOCKSCAFE_MCP_READ_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'stockscafe' || inputs.source == 'stockscafe-trades') && secrets.STOCKSCAFE_MCP_READ_TOKEN || '' }}
+          IBKR_FLEX_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'ibkr' || inputs.source == 'ibkr-trades') && secrets.IBKR_FLEX_TOKEN || '' }}
           IBKR_FLEX_QUERY_ID: ${{ (inputs.source == 'both' || inputs.source == 'ibkr') && secrets.IBKR_FLEX_QUERY_ID || '' }}
           IBKR_FLEX_TRADES_QUERY_ID: ${{ inputs.source == 'ibkr-trades' && secrets.IBKR_FLEX_TRADES_QUERY_ID || '' }}

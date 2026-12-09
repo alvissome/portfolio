@@ -1,6 +1,7 @@
 import {writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {retrieveFlex} from './flex.mjs';
+import {inspectStocksCafeTransactions} from './stockscafe-transactions.mjs';
 import {inspectFlexTradeReport} from './trade-dry-run.mjs';
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
 import {describeStocksCafeScope,inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from './coverage.mjs';
@@ -14,8 +15,8 @@ async function main() {
   const {values} = parseArgs({options:{
     source:{type:'string',default:'both'}, from:{type:'string'}, to:{type:'string'}, 'catalog-file':{type:'string'}
   }});
-  if (!['both','stockscafe','ibkr','ibkr-trades'].includes(values.source)) throw Error('Unknown audit source.');
-  const readStocksCafe=['both','stockscafe'].includes(values.source);
+  if (!['both','stockscafe','ibkr','ibkr-trades','stockscafe-trades'].includes(values.source)) throw Error('Unknown audit source.');
+  const readStocksCafe=['both','stockscafe','stockscafe-trades'].includes(values.source);
   if (values['catalog-file'] && (process.env.GITHUB_ACTIONS || !readStocksCafe)) {
     throw Error('Schema files are supported only for a private local StocksCafe audit.');
   }
@@ -36,6 +37,11 @@ async function main() {
       }
       if (values['catalog-file']) {
         await writeFile(values['catalog-file'],JSON.stringify(catalog,null,2)+'\n',{flag:'wx',mode:0o600});
+      }
+      if (values.source==='stockscafe-trades') {
+        const evidence=await inspectStocksCafeTransactions(client,tools,labels);
+        console.log('StocksCafe transaction audit: '+JSON.stringify(evidence));
+        return;
       }
       console.log(`StocksCafe MCP: ${found.length}/${readTools.length} documented read tools discovered, ${calls} account-access checks succeeded.`);
       const data = [];
