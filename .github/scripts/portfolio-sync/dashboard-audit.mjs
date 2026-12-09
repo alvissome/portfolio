@@ -1,3 +1,5 @@
+import {parseDelimited} from '../../../assets/performance-core.js';
+import {decimal} from './reconcile.mjs';
 import {portfolioLabels,scopeCandidates,partitionByPortfolio} from './coverage.mjs';
 
 const positionFields={
@@ -26,22 +28,114 @@ function rowsWithPositions(group) {
     });
 }
 
-export async function auditDashboardHoldings(client,tools,labelsResult) {
-  const portfolios=portfolioLabels(labelsResult);
-  const fields=Object.fromEntries(Object.keys(positionFields).map(key=>[key,0]));
-  const result={recognizedLabels:portfolios.length,scopedHoldings:0,fields};
+async function scopedDashboardHoldings(client,tools,portfolios) {
+  const groups=new Map();
   for (const portfolio of portfolios) {
-    const tool=tools.get('get_holdings');
-    for (const {args} of scopeCandidates(tool,portfolio)) {
+    for (const {args} of scopeCandidates(tools.get('get_holdings'),portfolio)) {
       const payload=await client.read('get_holdings',args).catch(()=>null);
       const rows=rowsWithPositions(partitionByPortfolio(payload,[portfolio]).get(portfolio));
       if (!rows.length) continue;
-      result.scopedHoldings++;
-      for (const [field,keys] of Object.entries(positionFields)) {
-        if (rows.every(row=>keys.some(key=>observed(row.get(key))))) fields[field]++;
-      }
+      groups.set(portfolio.label,rows);
       break;
     }
   }
-  return result;
+  return groups;
+}
+
+export async function auditDashboardHoldings(client,tools,labelsResult) {
+  const portfolios=portfolioLabels(labelsResult);
+  const groups=await scopedDashboardHoldings(client,tools,portfolios);
+  const fields=Object.fromEntries(Object.keys(positionFields).map(key=>[key,0]));
+  for (const rows of groups.values()) {
+    for (const [field,keys] of Object.entries(positionFields)) {
+      if (rows.every(row=>keys.some(key=>observed(row.get(key))))) fields[field]++;
+    }
+  }
+  return {recognizedLabels:portfolios.length,scopedHoldings:groups.size,fields};
+}
+
+const exportFields={
+  nativeCurrency:'Currency',quantity:'Shares',nativeCost:'AveragePrice',nativeClose:'Close',
+  baseCost:'CostInBaseCurrency',baseValue:'ValueInBaseCurrency',
+  baseProfitWithDividends:'ProfitAndLossPlusDividendInBaseCurrency',dividendPercent:'DividendPercent',
+  valuationDate:'ValuationTimestamp'
+};
+
+function value(key,raw) {
+  const text=String(raw??'').trim();
+  if (!text || ['NA','N/A','-'].includes(text.toUpperCase())) return null;
+  if (key==='nativeCurrency') return /^[A-Z]{3}$/i.test(text) ? text.toUpperCase() : null;
+  if (key==='valuationDate') return text;
+  try {
+    return decimal(text.replaceAll(',','').replace(/%$/,''));
+  } catch {
+    return null;
+  }
+}
+
+function mcpValue(row,key) {
+  const values=new Set(positionFields[key].map(alias=>value(key,row.get(alias))).filter(x=>x!==null));
+  return values.size===1 ? values.values().next().value : null;
+}
+
+const labelKey=label=>label.trim().replace(/^\|\s*/,'');
+function listing(exchange,symbol) {
+  const market=String(exchange??'').trim().toUpperCase();
+  const ticker=String(symbol??'').trim().toUpperCase();
+  if (!market || !ticker) throw Error('Holding listing identity is incomplete.');
+  return JSON.stringify([market==='XUSX'?'USX':market,ticker]);
+}
+
+export async function reconcileDashboardHoldings(client,tools,labelsResult,csv,{capturedOn}) {
+  const [header,...rows]=parseDelimited(csv);
+  if (!['Portfolio','ExportCapturedSGT','Exchange','Symbol',...Object.values(exportFields)].every(key=>
+    header?.filter(column=>column===key).length===1) || !rows.length) throw Error('The five-portfolio export preview is required.');
+  const expected=new Map();
+  for (const cells of rows) {
+    if (cells.length!==header.length) throw Error('Incomplete export row.');
+    const row=Object.fromEntries(header.map((name,i)=>[name,cells[i]]));
+    if (row.ExportCapturedSGT!==capturedOn) throw Error('Holdings export was captured on a different date.');
+    const label=labelKey(row.Portfolio);
+    if (!expected.has(label)) expected.set(label,new Map());
+    const positions=expected.get(label), id=listing(row.Exchange,row.Symbol);
+    if (positions.has(id)) throw Error('Duplicate listing in holdings export.');
+    positions.set(id,row);
+  }
+  const portfolios=portfolioLabels(labelsResult).filter(({label})=>expected.has(labelKey(label)));
+  if (portfolios.length!==5 || expected.size!==5 || new Set(portfolios.map(({label})=>labelKey(label))).size!==5) {
+    throw Error('The five holdings export labels could not be matched to StocksCafe.');
+  }
+  const groups=await scopedDashboardHoldings(client,tools,portfolios);
+  const report={capturedOn,portfolios:[]};
+  for (const [label,positions] of expected) {
+    const portfolio=portfolios.find(item=>labelKey(item.label)===label);
+    const group=groups.get(portfolio.label);
+    if (!group) {
+      report.portfolios.push({label,status:'scope-unverified'});
+      continue;
+    }
+    const found=new Map();
+    for (const row of group) {
+      const id=listing(positionFields.listing.map(key=>row.get(key)).find(observed),
+        row.get('symbol')??row.get('ticker')??row.get('stocksymbol'));
+      if (found.has(id)) throw Error('Duplicate scoped listing in StocksCafe MCP.');
+      found.set(id,row);
+    }
+    const holdings=[];
+    for (const [id,expectedRow] of positions) {
+      const actual=found.get(id);
+      const fields={};
+      if (actual) {
+        for (const [key,column] of Object.entries(exportFields)) {
+          const before=value(key,expectedRow[column]), after=mcpValue(actual,key);
+          const status=before===null ? 'export-unverified' : after===null ? 'mcp-unverified' : before===after ? 'matched' : 'different';
+          fields[key]={export:before,mcp:after,status};
+        }
+      }
+      holdings.push({listing:JSON.parse(id),status:actual?'observed':'missing-from-mcp',fields});
+    }
+    const extra=[...found.keys()].filter(id=>!positions.has(id)).map(id=>JSON.parse(id));
+    report.portfolios.push({label,status:'observed',holdings,extra});
+  }
+  return report;
 }

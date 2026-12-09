@@ -1,6 +1,6 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
-import {auditDashboardHoldings} from './dashboard-audit.mjs';
+import {auditDashboardHoldings,reconcileDashboardHoldings} from './dashboard-audit.mjs';
 import {previewPilotTrade} from './pilot-preview.mjs';
 import {retrieveFlex} from './flex.mjs';
 import {inspectStocksCafeTransactions,readStocksCafePilotTrades} from './stockscafe-transactions.mjs';
@@ -16,9 +16,13 @@ function logCoverage(source,coverage) {
 async function main() {
   const {values} = parseArgs({options:{
     source:{type:'string',default:'both'}, from:{type:'string'}, to:{type:'string'}, 'catalog-file':{type:'string'},
-    'mappings-file':{type:'string'}, 'preview-file':{type:'string'}
+    'mappings-file':{type:'string'}, 'preview-file':{type:'string'},
+    'holdings-baseline':{type:'string'}, 'holdings-diff':{type:'string'}
   }});
   if (!['both','stockscafe','ibkr','ibkr-trades','stockscafe-trades','trade-reconcile','dashboard-holdings','stockscafe-create-schema'].includes(values.source)) throw Error('Unknown audit source.');
+  const compareHoldings=Boolean(values['holdings-baseline']||values['holdings-diff']);
+  if (compareHoldings && (process.env.GITHUB_ACTIONS || values.source!=='dashboard-holdings' ||
+    !values['holdings-baseline'] || !values['holdings-diff'])) throw Error('Use both private holdings comparison paths.');
   const createSchema=values.source==='stockscafe-create-schema';
   if (createSchema && (process.env.GITHUB_ACTIONS || !values['catalog-file'])) {
     throw Error('Use a private runtime and catalog path for the StocksCafe write-grant schema.');
@@ -58,6 +62,14 @@ async function main() {
         await writeFile(values['catalog-file'],JSON.stringify(catalog,null,2)+'\n',{flag:'wx',mode:0o600});
       }
       if (values.source==='dashboard-holdings') {
+        if (compareHoldings) {
+          const capturedOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',dateStyle:'short'}).format(new Date());
+          const csv=await readFile(values['holdings-baseline'],'utf8');
+          const report=await reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn});
+          await writeFile(values['holdings-diff'],JSON.stringify(report,null,2)+'\n',{flag:'wx',mode:0o600});
+          console.log('Private holdings comparison saved.');
+          return;
+        }
         const coverage=await auditDashboardHoldings(client,tools,labels);
         console.log('Dashboard holdings field audit: '+JSON.stringify(coverage));
         return;
