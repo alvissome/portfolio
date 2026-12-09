@@ -19,10 +19,10 @@ async function main() {
   const {values} = parseArgs({options:{
     source:{type:'string',default:'both'}, from:{type:'string'}, to:{type:'string'}, 'catalog-file':{type:'string'},
     'mappings-file':{type:'string'}, 'preview-file':{type:'string'},
-    'holdings-baseline':{type:'string'}, 'holdings-diff':{type:'string'}
+    'holdings-baseline':{type:'string'}, 'holdings-diff':{type:'string'}, 'holdings-cash':{type:'string'}
   }});
   if (!['both','stockscafe','ibkr','ibkr-trades','stockscafe-trades','trade-reconcile','dashboard-holdings','stockscafe-create-schema'].includes(values.source)) throw Error('Unknown audit source.');
-  const compareHoldings=Boolean(values['holdings-baseline']||values['holdings-diff']);
+  const compareHoldings=Boolean(values['holdings-baseline']||values['holdings-diff']||values['holdings-cash']);
   if (compareHoldings && (process.env.GITHUB_ACTIONS || values.source!=='dashboard-holdings' ||
     !values['holdings-baseline'] || !values['holdings-diff'])) throw Error('Use both private holdings comparison paths.');
   const createSchema=values.source==='stockscafe-create-schema';
@@ -69,7 +69,8 @@ async function main() {
           const csv=await readFile(values['holdings-baseline'],'utf8');
           const report=await reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn});
           const preview=previewDashboardRefresh(report);
-          const readiness=dashboardRefreshReadiness(report);
+          const cashEvidence=values['holdings-cash'] ? JSON.parse(await readFile(values['holdings-cash'],'utf8')) : undefined;
+          const readiness=dashboardRefreshReadiness(report,cashEvidence);
           await writeFile(values['holdings-diff'],JSON.stringify({...report,preview,readiness},null,2)+'\n',{flag:'wx',mode:0o600});
           console.log('Private holdings comparison saved.');
           return;
@@ -125,10 +126,10 @@ async function main() {
       }
       logCoverage('StocksCafe',inspectStocksCafeResults(...data));
       const scoped=await inspectStocksCafePortfolioCoverage(client,tools,labels,data);
-      if (scoped.scopeConfirmed) console.log(`StocksCafe scoped evidence: holdings ${scoped.holdings}/5; cash balance ${scoped.cash}/5.`);
-      else console.log(`StocksCafe scoped evidence: recognized ${scoped.labelsRecognized} portfolio labels; expected five.`);
+      if (scoped.scopeConfirmed) console.log(`StocksCafe scoped evidence: holdings ${scoped.holdings}/${scoped.labelsRecognized}; cash balance ${scoped.cash}/${scoped.labelsRecognized}.`);
+      else console.log(`StocksCafe scoped evidence: recognized ${scoped.labelsRecognized} portfolio labels; expected five or six.`);
       if (scoped.scopeConfirmed) console.log(`StocksCafe scoped requests: ${scoped.successfulReads}/${scoped.scopedCalls} succeeded.`);
-      if (scoped.scopeConfirmed && (scoped.holdings!==5 || scoped.cash!==5)) {
+      if (scoped.scopeConfirmed && (scoped.holdings!==scoped.labelsRecognized || scoped.cash!==scoped.labelsRecognized)) {
         console.log('StocksCafe scope diagnostics: '+JSON.stringify(describeStocksCafeScope(tools,labels,data)));
       }
     } finally {

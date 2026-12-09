@@ -1,3 +1,4 @@
+import {decimal} from './reconcile.mjs';
 import {ACCOUNT_NAMES} from '../../../assets/account-portfolio.js';
 
 const accountLabels={
@@ -8,7 +9,47 @@ const accountLabels={
 const inventoryFields=['nativeCurrency','quantity','nativeCost','nativeClose'];
 const baseFields=['baseCost','baseValue','baseProfitWithDividends'];
 
-export function dashboardRefreshReadiness(report) {
+export const dashboardSourceLabels=Object.freeze(Object.values(accountLabels).flat());
+
+function moneyCents(raw) {
+  try {
+    const fixed=decimal(raw);
+    const [whole,fraction='']=fixed.replace(/^-/,'').split('.');
+    if (fraction.length>2) return null;
+    const cents=BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
+    return fixed.startsWith('-')?-cents:cents;
+  } catch {
+    return null;
+  }
+}
+
+function formatCents(cents) {
+  const sign=cents<0n?'-':'';
+  const digits=(cents<0n?-cents:cents).toString().padStart(3,'0');
+  return sign+digits.slice(0,-2)+'.'+digits.slice(-2);
+}
+
+export function compareDashboardCash(cashEvidence,labels,capturedOn) {
+  if (!cashEvidence) return 'not-compared';
+  if (cashEvidence.capturedOn!==capturedOn || !Array.isArray(cashEvidence.labels) ||
+      new Set(cashEvidence.labels.map(row=>row.label)).size!==cashEvidence.labels.length) {
+    throw Error('Cash comparison date or scope is invalid.');
+  }
+  const rows=[];
+  for (const label of labels) {
+    const row=cashEvidence.labels.find(item=>item.label===label);
+    const exportCents=moneyCents(row?.exportSgd),currentCents=moneyCents(row?.cashViewSgd);
+    if (exportCents===null || currentCents===null) return {status:'unverified',label};
+    rows.push({label,exportCents,currentCents});
+  }
+  const exportCents=rows.reduce((total,row)=>total+row.exportCents,0n);
+  const currentCents=rows.reduce((total,row)=>total+row.currentCents,0n);
+  return {status:rows.every(row=>row.exportCents===row.currentCents)?'matched':'different',
+    exportSgd:formatCents(exportCents),cashViewSgd:formatCents(currentCents),
+    differenceSgd:formatCents(currentCents-exportCents)};
+}
+
+export function dashboardRefreshReadiness(report,cashEvidence) {
   const portfolios=new Map(report.portfolios.map(row=>[row.label,row]));
   if (portfolios.size!==report.portfolios.length) throw Error('Duplicate dashboard source portfolio.');
   const accounts=Object.entries(accountLabels).map(([account,labels])=>{
@@ -27,9 +68,7 @@ export function dashboardRefreshReadiness(report) {
     const hasVerifiedValuationTime=hasCompleteInventory && holdings.every(holding=>
       holding.fields.valuationDate?.status==='matched');
     return {account:ACCOUNT_NAMES[account],missingScopes,hasCompleteInventory,hasVerifiedBaseValues,
-      hasVerifiedValuationTime,cash:'not-compared'};
+      hasVerifiedValuationTime,cash:compareDashboardCash(cashEvidence,labels,report.capturedOn)};
   });
-  // Holdings comparison has no account-cash input. A dashboard import plan
-  // requires verified account cash even when all holdings fields match.
   return {status:'preview-only',accounts};
 }

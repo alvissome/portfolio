@@ -1,4 +1,5 @@
 import {parseDelimited} from '../../../assets/performance-core.js';
+import {dashboardSourceLabels} from './dashboard-readiness.mjs';
 import {decimal} from './reconcile.mjs';
 import {portfolioLabels,scopeCandidates,partitionByPortfolio} from './coverage.mjs';
 
@@ -89,7 +90,7 @@ function listing(exchange,symbol) {
 export async function reconcileDashboardHoldings(client,tools,labelsResult,csv,{capturedOn}) {
   const [header,...rows]=parseDelimited(csv);
   if (!['Portfolio','ExportCapturedSGT','Exchange','Symbol',...Object.values(exportFields)].every(key=>
-    header?.filter(column=>column===key).length===1) || !rows.length) throw Error('The five-portfolio export preview is required.');
+    header?.filter(column=>column===key).length===1) || !rows.length) throw Error('The dashboard holdings export preview is required.');
   const expected=new Map();
   for (const cells of rows) {
     if (cells.length!==header.length) throw Error('Incomplete export row.');
@@ -102,14 +103,17 @@ export async function reconcileDashboardHoldings(client,tools,labelsResult,csv,{
     positions.set(id,row);
   }
   const portfolios=portfolioLabels(labelsResult).filter(({label})=>expected.has(labelKey(label)));
-  if (portfolios.length!==5 || expected.size!==5 || new Set(portfolios.map(({label})=>labelKey(label))).size!==5) {
-    throw Error('The five holdings export labels could not be matched to StocksCafe.');
+  const required=dashboardSourceLabels.filter(label=>label!=='Investment (TOS)');
+  if (!required.every(label=>expected.has(label)) ||
+      [...expected.keys()].some(label=>!dashboardSourceLabels.includes(label)) ||
+      new Set(portfolios.map(({label})=>labelKey(label))).size!==portfolios.length) {
+    throw Error('The dashboard holdings export labels could not be matched safely.');
   }
   const groups=await scopedDashboardHoldings(client,tools,portfolios);
   const report={capturedOn,portfolios:[]};
   for (const [label,positions] of expected) {
     const portfolio=portfolios.find(item=>labelKey(item.label)===label);
-    const group=groups.get(portfolio.label);
+    const group=portfolio && groups.get(portfolio.label);
     if (!group) {
       report.portfolios.push({label,status:'scope-unverified'});
       continue;
