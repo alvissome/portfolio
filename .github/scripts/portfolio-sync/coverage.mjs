@@ -3,7 +3,7 @@ import {parseDelimited} from '../../../assets/performance-core.js';
 const normalize = key => String(key).toLowerCase().replace(/[^a-z0-9]/g, '');
 const isAmount = value => typeof value === 'number' ? Number.isFinite(value)
   : typeof value === 'string' && /^[-+]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value.trim());
-const cashKeys = new Set(['cashbalance', 'cashbalanceinbasecurrency', 'cashbalances', 'endingcash']);
+const cashKeys = new Set(['cashbalance', 'cashbalanceinbasecurrency', 'cashbalances', 'nativecashbalances', 'endingcash']);
 function isCashAmount(value) {
   if (isAmount(value)) return true;
   if (Array.isArray(value)) return value.some(isCashAmount);
