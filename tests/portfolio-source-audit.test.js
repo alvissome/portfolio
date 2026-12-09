@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from '../.github/scripts/portfolio-sync/coverage.mjs';
+import {describeStocksCafeScope,inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from '../.github/scripts/portfolio-sync/coverage.mjs';
 import test from 'node:test';
 import {retrieveFlex} from '../.github/scripts/portfolio-sync/flex.mjs';
 import {connectStocksCafe} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
@@ -190,4 +190,18 @@ test('portfolio evidence can come from an explicitly labelled grouped response o
   assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels,combined),
     {labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:4,scopedCalls:4,successfulReads:3});
   assert.deepEqual(calls,[2,3,4,5]);
+});
+
+
+test('public scope diagnostics report only allowlisted structural names and counts',()=>{
+  const tests=new Map([['get_holdings',{inputSchema:{properties:{
+    portfolio_label:{type:'string',enum:['Private Portfolio']},'Private Field':{type:'object'}
+  }}}]]);
+  const labels={structuredContent:{labels:[{label:'Private Portfolio',id:'private-id'}]}};
+  const combined=[{structuredContent:{holdings:[{symbol:'PRIVATE-TICKER',shares:1234}],PrivateKey:'private-value'}}];
+  const report=describeStocksCafeScope(tests,labels,combined);
+  assert.equal(report.labelsWithId,1);
+  assert.deepEqual(report.schemas,[{parameters:2,named:['portfoliolabel']},{parameters:0,named:[]}]);
+  assert.deepEqual(report.holdings.keys,['holdings','shares','symbol']);
+  assert.doesNotMatch(JSON.stringify(report),/private|1234/i);
 });

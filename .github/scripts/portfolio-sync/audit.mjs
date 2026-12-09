@@ -2,7 +2,7 @@ import {writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {retrieveFlex} from './flex.mjs';
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
-import {inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from './coverage.mjs';
+import {describeStocksCafeScope,inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from './coverage.mjs';
 
 function logCoverage(source,coverage) {
   const status = present => present ? 'observed' : 'unverified';
@@ -56,6 +56,9 @@ async function main() {
       if (scoped.scopeConfirmed) console.log(`StocksCafe scoped evidence: holdings ${scoped.holdings}/5; cash balance ${scoped.cash}/5.`);
       else console.log(`StocksCafe scoped evidence: recognized ${scoped.labelsRecognized} portfolio labels; expected five.`);
       if (scoped.scopeConfirmed) console.log(`StocksCafe scoped requests: ${scoped.successfulReads}/${scoped.scopedCalls} succeeded.`);
+      if (scoped.scopeConfirmed && (scoped.holdings!==5 || scoped.cash!==5)) {
+        console.log('StocksCafe scope diagnostics: '+JSON.stringify(describeStocksCafeScope(tools,labels,data)));
+      }
     } finally {
       await client.close();
     }
