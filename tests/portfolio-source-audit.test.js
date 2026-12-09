@@ -205,3 +205,27 @@ test('public scope diagnostics report only allowlisted structural names and coun
   assert.deepEqual(report.holdings.keys,['holdings','shares','symbol']);
   assert.doesNotMatch(JSON.stringify(report),/private|1234/i);
 });
+
+
+test('generic StocksCafe scope is accepted only with the requested singleton label ID',async()=>{
+  const ids=[1,2,3,4,5];
+  const labels={structuredContent:{result:ids.map(labelId=>({labelId,labelName:'fixture-'+labelId}))}};
+  const tools=new Map(['get_holdings','get_portfolio_summary'].map(name=>[name,{inputSchema:{
+    properties:{portfolio:{type:'string'}}
+  }}]));
+  const client={read:async(name,{portfolio})=>{
+    if (!portfolio.startsWith('fixture-')) {
+      return {structuredContent:{labelIds:ids,result:[{symbol:'XYZ',shares:2}],cashBalance:50}};
+    }
+    const id=Number(portfolio.at(-1));
+    if (name==='get_holdings') {
+      return {structuredContent:{labelIds:[id], result:[{symbol:'XYZ',shares:2}]}};
+    }
+    return {structuredContent:{labelIds:[id], cashBalance:0}};
+  }};
+  const result=await inspectStocksCafePortfolioCoverage(client,tools,labels);
+  assert.deepEqual(result,{labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:5,scopedCalls:10,successfulReads:10});
+  const tooBroad={read:async()=>({structuredContent:{labelIds:ids,result:[{symbol:'XYZ',shares:2}],cashBalance:50}})};
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(tooBroad,tools,labels),
+    {labelsRecognized:5,scopeConfirmed:true,holdings:0,cash:0,scopedCalls:20,successfulReads:20});
+});
