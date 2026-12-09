@@ -1,6 +1,7 @@
 import {writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {retrieveFlex} from './flex.mjs';
+import {inspectFlexTradeReport} from './trade-dry-run.mjs';
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
 import {describeStocksCafeScope,inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from './coverage.mjs';
 
@@ -13,11 +14,12 @@ async function main() {
   const {values} = parseArgs({options:{
     source:{type:'string',default:'both'}, from:{type:'string'}, to:{type:'string'}, 'catalog-file':{type:'string'}
   }});
-  if (!['both','stockscafe','ibkr'].includes(values.source)) throw Error('Unknown audit source.');
-  if (values['catalog-file'] && (process.env.GITHUB_ACTIONS || values.source==='ibkr')) {
+  if (!['both','stockscafe','ibkr','ibkr-trades'].includes(values.source)) throw Error('Unknown audit source.');
+  const readStocksCafe=['both','stockscafe'].includes(values.source);
+  if (values['catalog-file'] && (process.env.GITHUB_ACTIONS || !readStocksCafe)) {
     throw Error('Schema files are supported only for a private local StocksCafe audit.');
   }
-  if (values.source!=='ibkr') {
+  if (readStocksCafe) {
     const client=await connectStocksCafe({token:process.env.STOCKSCAFE_MCP_READ_TOKEN});
     try {
       const catalog=await client.listTools();
@@ -64,10 +66,21 @@ async function main() {
     }
   }
   if (values.source!=='stockscafe') {
-    const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID,
+    const isTrades=values.source==='ibkr-trades';
+    const queryId=isTrades ? process.env.IBKR_FLEX_TRADES_QUERY_ID : process.env.IBKR_FLEX_QUERY_ID;
+    if (isTrades && !queryId) {
+      console.error('Set IBKR_FLEX_TRADES_QUERY_ID securely.');
+      process.exitCode=1;
+      return;
+    }
+    const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId,
       from:values.from,to:values.to});
     console.log(`IBKR Flex: downloaded a ${report.format.toUpperCase()} report.`);
-    if (report.format==='csv') {
+    if (isTrades) {
+      if (report.format!=='csv') throw Error('Trades audit requires Flex CSV.');
+      const observed=inspectFlexTradeReport(report.body);
+      console.log('IBKR Flex Trades CSV columns recognized. Execution IDs '+(observed ? 'observed.' : 'unverified.'));
+    } else if (report.format==='csv') {
       const evidence=inspectFlexCsv(report.body);
       logCoverage('IBKR Flex',evidence);
       const label=observed=>observed ? 'observed' : 'unverified';

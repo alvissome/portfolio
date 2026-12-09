@@ -1,6 +1,6 @@
 // Accept normalized executions only after provider fields and account mappings
 // have been verified. Match legacy records by an explicit reviewed link.
-function decimal(value) {
+export function decimal(value) {
   if (typeof value!=='string' || !/^-?\d+(\.\d+)?$/.test(value)) throw Error('Invalid execution decimal.');
   const [integer,fraction='']=value.replace(/^-/,'').split('.');
   const digits=integer.replace(/^0+(?=\d)/,'');
@@ -20,7 +20,7 @@ function evidence(trade) {
     trade.commissionCurrency,decimal(trade.commission)]);
 }
 const identity=(account,id)=>JSON.stringify([account,id]);
-function group(items,key) {
+export function group(items,key) {
   const result=new Map();
   for (const item of items) {
     const value=key(item);
