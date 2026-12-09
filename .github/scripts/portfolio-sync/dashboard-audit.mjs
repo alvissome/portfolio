@@ -176,3 +176,21 @@ export function previewDashboardRefresh(report) {
   return {capturedOn:report.capturedOn,status:'preview-only',rows,scopeIssues,
     requiresReview:scopeIssues.length>0||rows.some(row=>row.review.length>0)};
 }
+
+export async function readDashboardHoldingsBaseline(client,tools,labelsResult,capturedOn) {
+  const portfolios=portfolioLabels(labelsResult)
+    .filter(({label})=>dashboardSourceLabels.includes(labelKey(label)));
+  const groups=await scopedDashboardHoldings(client,tools,portfolios);
+  if (groups.size!==dashboardSourceLabels.length) throw Error('Dashboard holdings scope is incomplete.');
+  const rows=[['Portfolio','ExportCapturedSGT','Exchange','Symbol','Currency','Shares']];
+  for (const [label,holdings] of groups) {
+    for (const row of holdings) {
+      const exchange=positionFields.listing.map(key=>row.get(key)).find(observed);
+      const symbol=row.get('symbol')??row.get('ticker')??row.get('stocksymbol');
+      const currency=mcpValue(row,'nativeCurrency'),shares=mcpValue(row,'quantity');
+      if (!exchange || !symbol || !currency || shares===null) throw Error('Incomplete dashboard holding.');
+      rows.push([labelKey(label),capturedOn,exchange,symbol,currency,shares]);
+    }
+  }
+  return rows.map(row=>row.map(value=>'"'+String(value).replaceAll('"','""')+'"').join(',')).join('\n');
+}

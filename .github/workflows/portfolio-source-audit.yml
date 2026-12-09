@@ -6,7 +6,7 @@ on:
         description: "Read-only connection to verify"
         type: choice
         default: both
-        options: [both, stockscafe, ibkr, ibkr-trades, stockscafe-trades, trade-reconcile, dashboard-holdings]
+        options: [both, stockscafe, ibkr, ibkr-trades, stockscafe-trades, trade-reconcile, dashboard-holdings, dashboard-continuity]
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
         run: node .github/scripts/portfolio-sync/audit.mjs --source "$AUDIT_SOURCE"
         env:
           AUDIT_SOURCE: ${{ inputs.source }}
-          STOCKSCAFE_MCP_READ_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'stockscafe' || inputs.source == 'stockscafe-trades' || inputs.source == 'trade-reconcile' || inputs.source == 'dashboard-holdings') && secrets.STOCKSCAFE_MCP_READ_TOKEN || '' }}
-          IBKR_FLEX_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'ibkr' || inputs.source == 'ibkr-trades' || inputs.source == 'trade-reconcile') && secrets.IBKR_FLEX_TOKEN || '' }}
-          IBKR_FLEX_QUERY_ID: ${{ (inputs.source == 'both' || inputs.source == 'ibkr') && secrets.IBKR_FLEX_QUERY_ID || '' }}
+          STOCKSCAFE_MCP_READ_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'stockscafe' || inputs.source == 'stockscafe-trades' || inputs.source == 'trade-reconcile' || inputs.source == 'dashboard-holdings' || inputs.source == 'dashboard-continuity') && secrets.STOCKSCAFE_MCP_READ_TOKEN || '' }}
+          IBKR_FLEX_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'ibkr' || inputs.source == 'ibkr-trades' || inputs.source == 'trade-reconcile' || inputs.source == 'dashboard-continuity') && secrets.IBKR_FLEX_TOKEN || '' }}
+          IBKR_FLEX_QUERY_ID: ${{ (inputs.source == 'both' || inputs.source == 'ibkr' || inputs.source == 'dashboard-continuity') && secrets.IBKR_FLEX_QUERY_ID || '' }}
           IBKR_FLEX_TRADES_QUERY_ID: ${{ (inputs.source == 'ibkr-trades' || inputs.source == 'trade-reconcile') && secrets.IBKR_FLEX_TRADES_QUERY_ID || '' }}

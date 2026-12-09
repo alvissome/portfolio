@@ -1,6 +1,8 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
+import {previewDashboardState} from './dashboard-state-preview.mjs';
+import {previewBrokerDashboard} from './broker-dashboard.mjs';
 import {compareAccountExports} from './compare.mjs';
 import {reconcileExecutions} from './reconcile.mjs';
 import {dryRunTrades} from './trade-dry-run.mjs';
@@ -10,14 +12,32 @@ async function main() {
   const {values}=parseArgs({options:{
     baseline:{type:'string'},candidate:{type:'string'},executions:{type:'string'},output:{type:'string'},
     'flex-trades':{type:'string'},'stockscafe-trades':{type:'string'},
+    'broker-snapshot':{type:'string'},'holdings-preview':{type:'string'},through:{type:'string'},
+    'dashboard-backup':{type:'string'},'account-cash':{type:'string'},'broker-cash-evidence':{type:'string'},
     from:{type:'string'},to:{type:'string'},account:{type:'string'},portfolio:{type:'string'}
   }});
-  const tradeMode=Boolean(values['flex-trades']||values['stockscafe-trades']||
+  const dashboardMode=Boolean(values['broker-snapshot']||values['holdings-preview']||values.through);
+  const tradeMode=Boolean((!dashboardMode && values['flex-trades'])||values['stockscafe-trades']||
     values.from||values.to||values.account||values.portfolio);
-  const selected=[tradeMode,Boolean(values.executions),Boolean(values.baseline||values.candidate)];
-  if (!values.output || selected.filter(Boolean).length!==1) throw Error();
+  const selected=[dashboardMode,tradeMode,Boolean(values.executions),Boolean(values.baseline||values.candidate)];
+  if (!values.output || selected.filter(Boolean).length!==1 || (!dashboardMode &&
+    (values['dashboard-backup']||values['account-cash']||values['broker-cash-evidence']))) throw Error();
   let report;
-  if (tradeMode) {
+  if (dashboardMode) {
+    const [snapshotCsv,holdingsCsv,tradeCsv]=await Promise.all([
+      readFile(values['broker-snapshot'],'utf8'),readFile(values['holdings-preview'],'utf8'),
+      values['flex-trades'] ? readFile(values['flex-trades'],'utf8') : undefined
+    ]);
+    report=previewBrokerDashboard({snapshotCsv,holdingsCsv,tradeCsv,through:values.through});
+    if (values['dashboard-backup']) {
+      const [backupText,cashEvidence,brokerCashEvidence]=await Promise.all([
+        readFile(values['dashboard-backup'],'utf8'),
+        values['account-cash'] ? readFile(values['account-cash'],'utf8').then(JSON.parse) : undefined,
+        values['broker-cash-evidence'] ? readFile(values['broker-cash-evidence'],'utf8').then(JSON.parse) : undefined
+      ]);
+      report=previewDashboardState({backupText,source:report,cashEvidence,brokerCashEvidence});
+    }
+  } else if (tradeMode) {
     const [flexCsv,stocksCafeCsv]=await Promise.all([
       readFile(values['flex-trades'],'utf8'),readFile(values['stockscafe-trades'],'utf8')
     ]);

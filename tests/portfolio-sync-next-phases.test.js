@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {connectStocksCafe,connectStocksCafePilot} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
 import {openPilotJournal} from '../.github/scripts/portfolio-sync/pilot-journal.mjs';
 import {compareBrokerCashEvidence,compareDashboardCash,dashboardRefreshReadiness} from '../.github/scripts/portfolio-sync/dashboard-readiness.mjs';
-import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
+import {auditDashboardHoldings,previewDashboardRefresh,readDashboardHoldingsBaseline,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
 import {summarizeCreateSchema} from '../.github/scripts/portfolio-sync/stockscafe-schema-check.mjs';
 import {checkPilotSideEffects,describePilotCreate,runPilotCreate} from '../.github/scripts/portfolio-sync/stockscafe-create-pilot.mjs';
 
@@ -251,6 +251,27 @@ test('independent cash corroboration matches native currencies without clearing 
   const cash=dashboardRefreshReadiness({capturedOn,portfolios:[]},evidence,bridge).accounts[0];
   assert.equal(cash.cash.status,'different');
   assert.deepEqual(cash.nativeBrokerCash,{status:'matched',through:'2026-12-08',mismatches:[]});
+  assert.deepEqual(cash.cashPreview,{status:'candidate',cashSgd:'173.00',capturedOn,
+    brokerThrough:'2026-12-08',source:'StocksCafe cash view corroborated in native currency by IBKR',
+    exportDifferenceSgd:'10.00'});
   bridge.currencies.HKD.ibkrClosingCash='61.00';
   assert.deepEqual(compareBrokerCashEvidence(evidence,bridge,capturedOn).mismatches,['HKD']);
+  assert.equal(dashboardRefreshReadiness({capturedOn,portfolios:[]},evidence,bridge)
+    .accounts[0].cashPreview.status,'held-for-review');
+  assert.equal(dashboardRefreshReadiness({capturedOn,portfolios:[]},evidence)
+    .accounts[0].cashPreview.status,'held-for-review');
+});
+
+test('live dashboard baseline requires the six selected labels and scoped row evidence',async()=>{
+  const labels=['Investment Main','Investment (TOS)','Investment HK','Investment SG','| CPF-IS','| CPF-SRS']
+    .map((labelName,index)=>({labelName,labelId:index+1}));
+  const tools=new Map([['get_holdings',{inputSchema:{properties:{portfolio:{type:'integer'}}}}]]);
+  const client={read:async (_name,{portfolio})=>({structuredContent:{holdings:[
+    {labelIds:[portfolio],symbol:'DEMO',shares:1,exchange:'USX',currency:'USD'}
+  ]}})};
+  const baseline=await readDashboardHoldingsBaseline(client,tools,{structuredContent:{labels}},'2026-12-09');
+  assert.equal(baseline.split('\n').length,7);
+  assert.match(baseline,/"Investment \(TOS\)","2026-12-09"/);
+  await assert.rejects(readDashboardHoldingsBaseline(client,tools,{structuredContent:{labels:labels.slice(0,5)}},
+    '2026-12-09'),/scope is incomplete/);
 });

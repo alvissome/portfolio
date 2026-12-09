@@ -1,7 +1,9 @@
+import {previewBrokerDashboard} from './broker-dashboard.mjs';
+import {parseFlexSnapshot} from './reconcile-snapshots.mjs';
 import {readFile,writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {dashboardRefreshReadiness} from './dashboard-readiness.mjs';
-import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from './dashboard-audit.mjs';
+import {auditDashboardHoldings,previewDashboardRefresh,readDashboardHoldingsBaseline,reconcileDashboardHoldings} from './dashboard-audit.mjs';
 import {describePilotCreate} from './stockscafe-create-pilot.mjs';
 import {previewPilotTrade} from './pilot-preview.mjs';
 import {retrieveFlex} from './flex.mjs';
@@ -21,7 +23,7 @@ async function main() {
     'mappings-file':{type:'string'}, 'preview-file':{type:'string'},
     'holdings-baseline':{type:'string'}, 'holdings-diff':{type:'string'}, 'holdings-cash':{type:'string'}, 'holdings-broker-cash':{type:'string'}
   }});
-  if (!['both','stockscafe','ibkr','ibkr-trades','stockscafe-trades','trade-reconcile','dashboard-holdings','stockscafe-create-schema'].includes(values.source)) throw Error('Unknown audit source.');
+  if (!['both','stockscafe','ibkr','ibkr-trades','stockscafe-trades','trade-reconcile','dashboard-holdings','dashboard-continuity','stockscafe-create-schema'].includes(values.source)) throw Error('Unknown audit source.');
   const compareHoldings=Boolean(values['holdings-baseline']||values['holdings-diff']||values['holdings-cash']||values['holdings-broker-cash']);
   if (compareHoldings && (process.env.GITHUB_ACTIONS || values.source!=='dashboard-holdings' ||
     !values['holdings-baseline'] || !values['holdings-diff'])) throw Error('Use both private holdings comparison paths.');
@@ -35,7 +37,7 @@ async function main() {
     throw Error('Use both private preview flags and the ledger start date in a private runtime.');
   }
   const ledger=privatePreview ? JSON.parse(await readFile(values['mappings-file'],'utf8')) : null;
-  const readStocksCafe=['both','stockscafe','stockscafe-trades','trade-reconcile','dashboard-holdings','stockscafe-create-schema'].includes(values.source);
+  const readStocksCafe=['both','stockscafe','stockscafe-trades','trade-reconcile','dashboard-holdings','dashboard-continuity','stockscafe-create-schema'].includes(values.source);
   if (values['catalog-file'] && (process.env.GITHUB_ACTIONS || !readStocksCafe || values.source==='trade-reconcile')) {
     throw Error('Schema files are supported only for a private local StocksCafe audit.');
   }
@@ -62,6 +64,20 @@ async function main() {
       }
       if (values['catalog-file']) {
         await writeFile(values['catalog-file'],JSON.stringify(catalog,null,2)+'\n',{flag:'wx',mode:0o600});
+      }
+      if (values.source==='dashboard-continuity') {
+        const snapshot=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID});
+        if (snapshot.format!=='csv') throw Error('The broker dashboard check requires a Flex CSV.');
+        const {asOf}=parseFlexSnapshot(snapshot.body);
+        const capturedOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',dateStyle:'short'}).format(new Date());
+        const holdingsCsv=await readDashboardHoldingsBaseline(client,tools,labels,capturedOn);
+        const report=previewBrokerDashboard({snapshotCsv:snapshot.body,holdingsCsv,through:asOf});
+        console.log('Dashboard continuity audit: '+JSON.stringify({
+          fullHoldingsScope:true,investmentQuantitiesAgree:!report.reviewRequired,
+          retirementHoldingsObserved:report.retirement.length>0,
+          brokerNativeCashObserved:Object.keys(report.brokerNativeCash).length>0
+        }));
+        return;
       }
       if (values.source==='dashboard-holdings') {
         if (compareHoldings) {

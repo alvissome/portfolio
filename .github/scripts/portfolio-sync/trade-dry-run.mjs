@@ -31,7 +31,7 @@ function fingerprint(trade) {
     magnitude(trade.quantity),magnitude(trade.price),cents(trade.gross),cents(trade.net)]);
 }
 
-function parseFlex(csv) {
+export function parseFlexTrades(csv) {
   let header, tradeHeader = false;
   const trades = [];
   for (const cells of parseDelimited(csv)) {
@@ -70,7 +70,7 @@ function parseFlex(csv) {
 }
 
 export function inspectFlexTradeReport(csv) {
-  return parseFlex(csv).some(row => row.detail === 'EXECUTION' && Boolean(row.executionId));
+  return parseFlexTrades(csv).some(row => row.detail === 'EXECUTION' && Boolean(row.executionId));
 }
 
 function stockscafeEvidence(csv, portfolio, inWindow) {
@@ -94,7 +94,7 @@ export function dryRunTrades({flexCsv,stocksCafeCsv,from,to,account,portfolio}) 
     throw Error('Supply the review window, broker account and StocksCafe label.');
   }
   const inWindow = date => date >= from && date <= to;
-  const source = parseFlex(flexCsv);
+  const source = parseFlexTrades(flexCsv);
   const targets = stockscafeEvidence(stocksCafeCsv,portfolio,inWindow);
   const scoped = source.filter(row => row.account === account);
   const sourceIds = group(scoped.filter(row => row.executionId),row => row.executionId);
@@ -142,7 +142,7 @@ function tradeFeeEvidence(trade) {
 export function compareLiveTradeEvidence({flexCsv,transactions,from,to,collectMissing=false}) {
   if (!validDate(from) || !validDate(to) || from>to) throw Error('Invalid trade comparison window.');
   const inWindow=row=>row.date>=from && row.date<=to;
-  const source=parseFlex(flexCsv);
+  const source=parseFlexTrades(flexCsv);
   const sourceIds=group(source,row=>JSON.stringify([row.account,row.executionId]));
   const corrections=new Set(source.filter(row=>row.originalTradeId)
     .map(row=>JSON.stringify([row.account,row.originalTradeId])));
