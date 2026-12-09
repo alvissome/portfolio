@@ -1,5 +1,6 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
+import {dashboardRefreshReadiness} from './dashboard-readiness.mjs';
 import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from './dashboard-audit.mjs';
 import {describePilotCreate} from './stockscafe-create-pilot.mjs';
 import {previewPilotTrade} from './pilot-preview.mjs';
@@ -68,7 +69,8 @@ async function main() {
           const csv=await readFile(values['holdings-baseline'],'utf8');
           const report=await reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn});
           const preview=previewDashboardRefresh(report);
-          await writeFile(values['holdings-diff'],JSON.stringify({...report,preview},null,2)+'\n',{flag:'wx',mode:0o600});
+          const readiness=dashboardRefreshReadiness(report);
+          await writeFile(values['holdings-diff'],JSON.stringify({...report,preview,readiness},null,2)+'\n',{flag:'wx',mode:0o600});
           console.log('Private holdings comparison saved.');
           return;
         }
