@@ -1,4 +1,4 @@
-import {readCashLedger,ledgerReviewWindow,reconcileLedgerEntries,ledgerPatch} from './stockscafe-ledger.js?v=ledger-checkpoint-20261105';
+import {readCashLedger,ledgerReviewWindow,reconcileLedgerEntries,ledgerPatch} from './stockscafe-ledger.js?v=reconciliation-notes-20261209';
 import {ACCOUNTS,todaySG,dateKey,number,calculate,makeFlow,makeBankTransfer,confirmCashLocations,sourceSignature,capturePositions,confirmationSnapshot} from './performance-core.js?v=twr-basis-20261106';
 
 import {cashParts,readCashParts,snapshotProgress,performanceRange,confirmedPerformanceRange} from './performance-view.js?v=xirr-twr-cache-fix-20261105';
@@ -165,11 +165,12 @@ export function mount(root,uid,initialState,storage) {
     const form=host.querySelector('form');form.querySelector('[data-cancel]').onclick=()=>host.replaceChildren();
     form.onsubmit=async e=>{e.preventDefault();const submit=form.querySelector('[type=submit]');submit.disabled=true;try{await onSubmit(new FormData(form));if(host.contains(form)){host.replaceChildren();render();}}catch(err){form.querySelector('[role=alert]').textContent=err.message;submit.disabled=false;}};
   }
-  function reviewCashLedger(entries,excluded,outsideWindow){
+  function reviewCashLedger(entries,excluded,excludedReconciliations,outsideWindow){
     const {candidates,existing}=reconcileLedgerEntries(entries,history.flows);
     const rows=candidates.map(entry=>`<tr><td><label><input type="checkbox" name="include" value="${entry.id}" aria-label="Include ${esc(entry.date+' '+entry.portfolio+' '+entry.kind+(state.privacyMode?'':' '+entry.currency+' '+entry.amount))}"></label></td><td>${esc(entry.date)}</td><td>${esc(names[entry.account])}<br><small>${esc(entry.portfolio)}</small></td><td>${entry.kind==='contribution'?'Deposit':'Withdrawal'}</td><td>${state.privacyMode?'•••':esc(entry.currency+' '+entry.amount.toLocaleString('en-SG'))}</td><td>${state.privacyMode?'Hidden':esc(entry.note)}</td><td>${entry.currency==='SGD'?'Already SGD':`<input type="number" min="0.01" step="0.01" name="sgd-${entry.id}" aria-label="Statement SGD amount for ${esc(entry.date+' '+entry.portfolio+' '+entry.kind)}" placeholder="Statement SGD">`}</td></tr>`).join('');
     const table=candidates.length?`<div class="pf-scroll"><table><thead><tr><th>Include</th><th>Date</th><th>Account</th><th>Type</th><th>Amount</th><th>StocksCafe details</th><th>SGD for returns</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>There are no new candidates in this date range.</p>';
-    dialog('Review StocksCafe cash movements',`<p>${existing} already recorded or previously voided. ${excluded} outside the supported accounts or movement types. ${outsideWindow} outside the date range.</p><p>Select only actual funding and withdrawals for the tracked accounts. Leave balance corrections, FX swaps, interest, fees and transfers within one tracked account unchecked. For transfers between tracked accounts, include both legs. For foreign-currency rows, enter the SGD equivalent from your records. Finishing saves the latest transaction date reviewed for each account, including rows you leave unchecked.</p>${state.privacyMode?'<p>Turn off privacy mode to review amounts and StocksCafe details.</p>':''}${table}`,async fd=>{
+    const skippedReconciliations=excludedReconciliations?`<p>Excluded ${excludedReconciliations} balance reconciliation entr${excludedReconciliations===1?'y':'ies'} from external funding.</p>`:'';
+    dialog('Review StocksCafe cash movements',`<p>${existing} already recorded or previously voided. ${excluded} outside the supported accounts or movement types. ${outsideWindow} outside the date range.</p>${skippedReconciliations}<p>Select only actual funding and withdrawals for the tracked accounts. Leave balance corrections, FX swaps, interest, fees and transfers within one tracked account unchecked. For transfers between tracked accounts, include both legs. For foreign-currency rows, enter the SGD equivalent from your records. Finishing saves the latest transaction date reviewed for each account, including rows you leave unchecked.</p>${state.privacyMode?'<p>Turn off privacy mode to review amounts and StocksCafe details.</p>':''}${table}`,async fd=>{
       const selected=new Set(fd.getAll('include'));
       if(!entries.length)return;
       const reviewed=entries.map(entry=>selected.has(entry.id)&&entry.currency!=='SGD'?
@@ -190,9 +191,9 @@ export function mount(root,uid,initialState,storage) {
       dialog('Import StocksCafe cash ledger',`<label>StocksCafe cash transaction export<input type="file" name="ledger" accept=".csv,.tsv,.txt" required></label><label>From date (optional)<input type="date" name="from" max="${todaySG()}"></label><p>Upload the full export. The dashboard picks up new rows since each account’s last ledger review. For the first import, it starts after confirmed cash coverage, or at the beginning of this year if none exists. Use From date for older or backdated entries. Import your usual account TSVs separately to refresh holdings and balances.</p>`,async fd=>{
         const file=fd.get('ledger'),from=fd.get('from');
         if(!file?.size||file.size>4*1024*1024)throw Error('Choose a cash transaction export smaller than 4 MB.');
-        const {entries,excluded}=await readCashLedger(await file.text());
+        const {entries,excluded,excludedReconciliations}=await readCashLedger(await file.text());
         const recent=ledgerReviewWindow(entries,history,from);
-        reviewCashLedger(recent,excluded,entries.length-recent.length);
+        reviewCashLedger(recent,excluded,excludedReconciliations,entries.length-recent.length);
       },'Review movements');return;
     }
     if(which==='money'){
