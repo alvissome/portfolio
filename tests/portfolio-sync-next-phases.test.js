@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {connectStocksCafe,connectStocksCafePilot} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
 import {openPilotJournal} from '../.github/scripts/portfolio-sync/pilot-journal.mjs';
-import {compareDashboardCash,dashboardRefreshReadiness} from '../.github/scripts/portfolio-sync/dashboard-readiness.mjs';
+import {compareBrokerCashEvidence,compareDashboardCash,dashboardRefreshReadiness} from '../.github/scripts/portfolio-sync/dashboard-readiness.mjs';
 import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
 import {summarizeCreateSchema} from '../.github/scripts/portfolio-sync/stockscafe-schema-check.mjs';
 import {checkPilotSideEffects,describePilotCreate,runPilotCreate} from '../.github/scripts/portfolio-sync/stockscafe-create-pilot.mjs';
@@ -236,4 +236,21 @@ test('cash comparison retains explicit zero and does not net discrepancies betwe
   assert.equal(compareDashboardCash(evidence,['C'],capturedOn).status,'matched');
   assert.equal(compareDashboardCash(evidence,['missing'],capturedOn).status,'unverified');
   assert.throws(()=>compareDashboardCash(evidence,['A'],'2026-12-10'),/date or scope/);
+});
+
+test('independent cash corroboration matches native currencies without clearing SGD export differences',()=>{
+  const capturedOn='2026-12-09';
+  const evidence={capturedOn,labels:[
+    {label:'Investment Main',exportSgd:'100.00',cashViewSgd:'110.00',nativeCashView:{USD:'40.00'}},
+    {label:'Investment HK',exportSgd:'60.00',cashViewSgd:'60.00',nativeCashView:{USD:'10.00',HKD:'60.00'}},
+    {label:'Investment SG',exportSgd:'3.00',cashViewSgd:'3.00',nativeCashView:{SGD:'3.00'}},
+    {label:'Investment (TOS)',exportSgd:'0.00',cashViewSgd:'0.00',nativeCashView:{}}
+  ]};
+  const bridge={capturedOn,openingReportDate:'2026-12-07',through:'2026-12-08',
+    currencies:{USD:{ibkrClosingCash:'50.00'},HKD:{ibkrClosingCash:'60.00'},SGD:{ibkrClosingCash:'3.00'}}};
+  const cash=dashboardRefreshReadiness({capturedOn,portfolios:[]},evidence,bridge).accounts[0];
+  assert.equal(cash.cash.status,'different');
+  assert.deepEqual(cash.nativeBrokerCash,{status:'matched',through:'2026-12-08',mismatches:[]});
+  bridge.currencies.HKD.ibkrClosingCash='61.00';
+  assert.deepEqual(compareBrokerCashEvidence(evidence,bridge,capturedOn).mismatches,['HKD']);
 });

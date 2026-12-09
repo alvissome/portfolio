@@ -1,3 +1,4 @@
+import {validDate} from './trade-dry-run.mjs';
 import {decimal} from './reconcile.mjs';
 import {ACCOUNT_NAMES} from '../../../assets/account-portfolio.js';
 
@@ -49,7 +50,37 @@ export function compareDashboardCash(cashEvidence,labels,capturedOn) {
     differenceSgd:formatCents(currentCents-exportCents)};
 }
 
-export function dashboardRefreshReadiness(report,cashEvidence) {
+export function compareBrokerCashEvidence(cashEvidence,bridge,capturedOn) {
+  if (!bridge) return 'not-compared';
+  if (!cashEvidence || cashEvidence.capturedOn!==capturedOn || bridge.capturedOn!==capturedOn ||
+      !validDate(bridge.openingReportDate) || !validDate(bridge.through) ||
+      bridge.openingReportDate>=bridge.through || bridge.through>capturedOn) {
+    throw Error('Independent broker cash evidence has inconsistent dates.');
+  }
+  const stocksCafe=new Map();
+  for (const label of accountLabels.cash) {
+    const source=cashEvidence.labels.find(row=>row.label===label);
+    const balances=Object.entries(source?.nativeCashView??{});
+    if (!source || (!balances.length && moneyCents(source.cashViewSgd)!==0n)) {
+      return {status:'unverified',label};
+    }
+    for (const [currency,amount] of balances) {
+      const cents=moneyCents(amount);
+      if (!/^[A-Z]{3}$/.test(currency) || cents===null) return {status:'unverified',label};
+      stocksCafe.set(currency,(stocksCafe.get(currency)??0n)+cents);
+    }
+  }
+  const currencies=Object.entries(bridge.currencies??{});
+  if (!currencies.length || stocksCafe.size!==currencies.length) return {status:'unverified'};
+  const mismatches=[];
+  for (const [currency,values] of currencies) {
+    const closing=moneyCents(values?.ibkrClosingCash);
+    if (closing===null || !stocksCafe.has(currency) || closing!==stocksCafe.get(currency)) mismatches.push(currency);
+  }
+  return {status:mismatches.length?'different':'matched',through:bridge.through,mismatches};
+}
+
+export function dashboardRefreshReadiness(report,cashEvidence,brokerCashEvidence) {
   const portfolios=new Map(report.portfolios.map(row=>[row.label,row]));
   if (portfolios.size!==report.portfolios.length) throw Error('Duplicate dashboard source portfolio.');
   const accounts=Object.entries(accountLabels).map(([account,labels])=>{
@@ -68,7 +99,8 @@ export function dashboardRefreshReadiness(report,cashEvidence) {
     const hasVerifiedValuationTime=hasCompleteInventory && holdings.every(holding=>
       holding.fields.valuationDate?.status==='matched');
     return {account:ACCOUNT_NAMES[account],missingScopes,hasCompleteInventory,hasVerifiedBaseValues,
-      hasVerifiedValuationTime,cash:compareDashboardCash(cashEvidence,labels,report.capturedOn)};
+      hasVerifiedValuationTime,cash:compareDashboardCash(cashEvidence,labels,report.capturedOn),
+      ...(account==='cash'?{nativeBrokerCash:compareBrokerCashEvidence(cashEvidence,brokerCashEvidence,report.capturedOn)}:{})};
   });
   return {status:'preview-only',accounts};
 }
