@@ -2,7 +2,7 @@ import {writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {retrieveFlex} from './flex.mjs';
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
-import {inspectFlexCsv,inspectStocksCafeResults} from './coverage.mjs';
+import {inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from './coverage.mjs';
 
 function logCoverage(source,coverage) {
   const status = present => present ? 'observed' : 'unverified';
@@ -23,11 +23,12 @@ async function main() {
       const catalog=await client.listTools();
       const tools=new Map(catalog.map(tool=>[tool.name,tool]));
       const found=readTools.filter(name=>tools.has(name));
-      let calls=0;
+      let calls=0, labels;
       for (const name of ['get_access_info','list_portfolio_labels']) {
         const tool=tools.get(name);
         if (tool && !tool.inputSchema.required?.length) {
-          await client.read(name);
+          const result=await client.read(name);
+          if (name==='list_portfolio_labels') labels=result;
           calls++;
         }
       }
@@ -51,6 +52,9 @@ async function main() {
         }
       }
       logCoverage('StocksCafe',inspectStocksCafeResults(...data));
+      const scoped=await inspectStocksCafePortfolioCoverage(client,tools,labels);
+      if (scoped.scopeConfirmed) console.log(`StocksCafe scoped evidence: holdings ${scoped.holdings}/5; cash balance ${scoped.cash}/5.`);
+      else console.log('StocksCafe scoped evidence: expected five portfolio labels could not be confirmed.');
     } finally {
       await client.close();
     }
@@ -59,8 +63,12 @@ async function main() {
     const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID,
       from:values.from,to:values.to});
     console.log(`IBKR Flex: downloaded a ${report.format.toUpperCase()} report.`);
-    if (report.format==='csv') logCoverage('IBKR Flex',inspectFlexCsv(report.body));
-    else console.log('IBKR Flex coverage: XML fields unverified.');
+    if (report.format==='csv') {
+      const evidence=inspectFlexCsv(report.body);
+      logCoverage('IBKR Flex',evidence);
+      const label=observed=>observed ? 'observed' : 'unverified';
+      console.log(`IBKR Flex CSV sections: Open Positions ${label(evidence.openPositionsSection)}; Cash Report ${label(evidence.cashReportSection)}.`);
+    } else console.log('IBKR Flex coverage: XML fields unverified.');
   }
 }
 

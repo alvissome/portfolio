@@ -85,7 +85,7 @@ test('Top bar owns both sync actions, CC protects forms, and Settings owns the A
   assert.match(panel,/watchStop=storage\.watch/);
   assert.match(panel,/pendingCloud=cloud;cloudWarning\(\)/);
   assert.match(panel,/A newer CC plan was saved elsewhere/);
-  assert.match(main,/function ON\(\{state:n,onUpdate:e,onClose:t,uid:r,research:akResearch\}\)/);
+  assert.match(main,/function ON\(\{state:n,onUpdate:e,onClose:t,uid:r,research:akResearch,initialTab="data"\}\)/);
   assert.match(main,/m\.jsx\(SharedAkSheetControls,\{research:akResearch,renderLayout:/);
-  assert.match(main,/e&&m\.jsx\(ON,\{state:d,onUpdate:w,onClose:\(\)=>t\(!1\),uid:n\.uid,research\}\)/);
+  assert.match(main,/e&&m\.jsx\(ON,\{initialTab:e,state:d,onUpdate:w,onClose:\(\)=>t\(!1\),uid:n\.uid,research\}\)/);
 });

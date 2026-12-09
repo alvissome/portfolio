@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {inspectFlexCsv,inspectStocksCafeResults} from '../.github/scripts/portfolio-sync/coverage.mjs';
+import {inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from '../.github/scripts/portfolio-sync/coverage.mjs';
 import test from 'node:test';
 import {retrieveFlex} from '../.github/scripts/portfolio-sync/flex.mjs';
 import {connectStocksCafe} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
@@ -133,7 +133,26 @@ test('Flex coverage tracks open positions and ending cash separately from trades
   const trades='Symbol,Quantity,TradePrice\nXYZ,2,3';
   const positions='HEADER,Open Positions,Symbol,Quantity,PositionValue\nDATA,Open Positions,XYZ,0.5,9';
   const cash='HEADER,Cash Report,Currency,EndingCash\nDATA,Cash Report,SGD,0';
-  assert.deepEqual(inspectFlexCsv(trades),{holdings:false,cash:false});
-  assert.deepEqual(inspectFlexCsv([trades,positions,cash].join('\n')),{holdings:true,cash:true});
-  assert.deepEqual(inspectFlexCsv('Symbol,Quantity,PositionValue\nXYZ,,9\nCurrency,EndingCash\nUSD,'),{holdings:false,cash:false});
+  assert.deepEqual(inspectFlexCsv(trades),{holdings:false,cash:false,openPositionsSection:false,cashReportSection:false});
+  assert.deepEqual(inspectFlexCsv([trades,positions,cash].join('\n')),{holdings:true,cash:true,openPositionsSection:true,cashReportSection:true});
+  assert.deepEqual(inspectFlexCsv('Symbol,Quantity,PositionValue\nXYZ,,9\nCurrency,EndingCash\nUSD,'),{holdings:false,cash:false,openPositionsSection:true,cashReportSection:true});
+});
+
+
+test('StocksCafe portfolio audit calls each declared scope and never counts an unscoped summary',async()=>{
+  const calls=[];
+  const client={read:async(name,args)=>{
+    calls.push([name,args]);
+    return {structuredContent:{holdings:[{ticker:'XYZ',quantity:1}],cashBalance:args.labelId==='id-4' ? null : 0}};
+  }};
+  const tools=new Map([
+    ['get_holdings',{inputSchema:{properties:{labelId:{type:'string'}},required:['labelId']}}],
+    ['get_portfolio_summary',{inputSchema:{properties:{}}}]
+  ]);
+  const labels={structuredContent:{labels:Array.from({length:5},(_,i)=>({id:'id-'+i,name:'fixture-'+i}))}};
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels),{scopeConfirmed:true,holdings:5,cash:4});
+  assert.equal(calls.length,5);
+  assert.ok(calls.every(([name])=>name==='get_holdings'));
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools),{scopeConfirmed:false,holdings:0,cash:0});
+  assert.equal(calls.length,5);
 });
