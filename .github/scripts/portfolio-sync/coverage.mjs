@@ -30,26 +30,86 @@ export function inspectStocksCafeResults(holdings, summary) {
     for (const item of Object.values(value)) inspect(item,includeHoldings,depth+1);
   }
 
-  for (const [result, includeHoldings] of [[holdings,true],[summary,false]]) {
-    inspect(result?.structuredContent,includeHoldings);
-    if (!Array.isArray(result?.content)) continue;
-    for (const block of result.content) {
-      if (block?.type!=='text' || typeof block.text!=='string') continue;
-      try {
-        inspect(JSON.parse(block.text),includeHoldings);
-      } catch {
-        // An opaque text response is insufficient evidence of field coverage.
-      }
-    }
-  }
+  for (const value of dataPayloads(holdings)) inspect(value,true);
+  for (const value of dataPayloads(summary)) inspect(value,false);
   return coverage;
 }
 
+function dataPayloads(result) {
+  const payloads=[result?.structuredContent];
+  for (const block of Array.isArray(result?.content) ? result.content : []) {
+    if (block?.type!=='text' || typeof block.text!=='string') continue;
+    try {
+      payloads.push(JSON.parse(block.text));
+    } catch {
+      // An opaque text response is insufficient evidence of field coverage.
+    }
+  }
+  return payloads.filter(value=>value && typeof value==='object');
+}
+
+function portfolioLabels(result) {
+  const unique=new Map();
+  for (const payload of dataPayloads(result)) {
+    const lists=Array.isArray(payload) ? [payload] : Object.entries(payload)
+      .filter(([key,value])=>['labels','portfolios','portfoliolabels'].includes(normalize(key)) && Array.isArray(value))
+      .map(([,value])=>value);
+    for (const list of lists) {
+      for (const entry of list) {
+        const fields=new Map(Object.entries(typeof entry==='string' ? {label:entry} : entry||{})
+          .map(([key,value])=>[normalize(key),value]));
+        const label=fields.get('label') ?? fields.get('name') ?? fields.get('portfoliolabel') ?? fields.get('portfolioname');
+        const id=fields.get('id') ?? fields.get('portfolioid') ?? fields.get('labelid');
+        if (typeof label==='string' && label.trim()) {
+          const existing=unique.get(label);
+          if (existing?.id!=null && id!=null && existing.id!==id) return [];
+          unique.set(label,{label,id:id??existing?.id});
+        }
+      }
+    }
+  }
+  return [...unique.values()];
+}
+
+function scopeArguments(tool, {label,id}) {
+  const schema=tool?.inputSchema;
+  for (const [key,property] of Object.entries(schema?.properties||{})) {
+    const name=normalize(key);
+    const value=['portfolioid','portfoliolabelid','portfolioids','portfoliolabelids','labelid','labelids'].includes(name) ? id
+      : ['portfoliolabel','portfoliolabels','portfolioname','portfolionames','label','labels'].includes(name) ? label : undefined;
+    if (value==null || (schema.required||[]).some(required=>required!==key)) continue;
+    if (property.type==='array' && property.items?.type===typeof value) return {[key]:[value]};
+    if (property.type===typeof value && !['portfolioids','portfoliolabelids','labelids','portfoliolabels','portfolionames','labels'].includes(name)) return {[key]:value};
+  }
+  return null;
+}
+
+export async function inspectStocksCafePortfolioCoverage(client,tools,labelsResult) {
+  const portfolios=portfolioLabels(labelsResult);
+  const totals={scopeConfirmed:portfolios.length===5,holdings:0,cash:0};
+  if (!totals.scopeConfirmed) return totals;
+  for (const portfolio of portfolios) {
+    const results=[];
+    for (const name of ['get_holdings','get_portfolio_summary']) {
+      const args=scopeArguments(tools.get(name),portfolio);
+      const data=args ? await client.read(name,args).catch(()=>null) : null;
+      results.push(data);
+    }
+    const {holdings,cash}=inspectStocksCafeResults(...results);
+    if (holdings) totals.holdings++;
+    if (cash) totals.cash++;
+  }
+  return totals;
+}
+
 export function inspectFlexCsv(csv) {
-  const coverage = {holdings:false,cash:false};
+  const coverage = {holdings:false,cash:false,openPositionsSection:false,cashReportSection:false};
   let holdingsColumn=-1, symbolColumn=-1, cashColumn=-1, width=0;
   for (const cells of parseDelimited(csv)) {
     const columns = cells.map(normalize);
+    const section = columns[0]==='header' || columns[0]==='data' ? columns[1] : columns[0];
+    if (section==='openpositions') coverage.openPositionsSection=true;
+    if (section==='cashreport') coverage.cashReportSection=true;
     const holdingsHeader = columns.indexOf('quantity');
     const cashHeader = columns.indexOf('endingcash');
     const listingHeader = columns.indexOf('symbol');
@@ -57,6 +117,8 @@ export function inspectFlexCsv(csv) {
       // Position-only markers keep a trade's Symbol and Quantity from counting as holdings.
       const position = columns.some(key=>['openpositions','markprice','positionvalue','percentofnav'].includes(key))
         && !columns.some(key=>['tradeid','tradeprice','buysell'].includes(key));
+      if (position && listingHeader>=0 && holdingsHeader>=0) coverage.openPositionsSection=true;
+      if (cashHeader>=0) coverage.cashReportSection=true;
       holdingsColumn=position ? holdingsHeader : -1;
       cashColumn=cashHeader;
       symbolColumn=listingHeader;
