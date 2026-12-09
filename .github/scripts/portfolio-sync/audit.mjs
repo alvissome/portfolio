@@ -1,8 +1,8 @@
 import {writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {retrieveFlex} from './flex.mjs';
-import {inspectStocksCafeTransactions} from './stockscafe-transactions.mjs';
-import {inspectFlexTradeReport} from './trade-dry-run.mjs';
+import {inspectStocksCafeTransactions,readStocksCafePilotTrades} from './stockscafe-transactions.mjs';
+import {compareLiveTradeEvidence,inspectFlexTradeReport,validDate} from './trade-dry-run.mjs';
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
 import {describeStocksCafeScope,inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from './coverage.mjs';
 
@@ -15,9 +15,9 @@ async function main() {
   const {values} = parseArgs({options:{
     source:{type:'string',default:'both'}, from:{type:'string'}, to:{type:'string'}, 'catalog-file':{type:'string'}
   }});
-  if (!['both','stockscafe','ibkr','ibkr-trades','stockscafe-trades'].includes(values.source)) throw Error('Unknown audit source.');
-  const readStocksCafe=['both','stockscafe','stockscafe-trades'].includes(values.source);
-  if (values['catalog-file'] && (process.env.GITHUB_ACTIONS || !readStocksCafe)) {
+  if (!['both','stockscafe','ibkr','ibkr-trades','stockscafe-trades','trade-reconcile'].includes(values.source)) throw Error('Unknown audit source.');
+  const readStocksCafe=['both','stockscafe','stockscafe-trades','trade-reconcile'].includes(values.source);
+  if (values['catalog-file'] && (process.env.GITHUB_ACTIONS || !readStocksCafe || values.source==='trade-reconcile')) {
     throw Error('Schema files are supported only for a private local StocksCafe audit.');
   }
   if (readStocksCafe) {
@@ -37,6 +37,23 @@ async function main() {
       }
       if (values['catalog-file']) {
         await writeFile(values['catalog-file'],JSON.stringify(catalog,null,2)+'\n',{flag:'wx',mode:0o600});
+      }
+      if (values.source==='trade-reconcile') {
+        const today=Date.now();
+        const from=values.from??new Date(today-45*86_400_000).toISOString().slice(0,10);
+        const to=values.to??new Date(today-86_400_000).toISOString().slice(0,10);
+        if (!validDate(from) || !validDate(to) || from>to) throw Error('Invalid trade comparison window.');
+        const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_TRADES_QUERY_ID,from,to});
+        if (report.format!=='csv') throw Error('Trade reconciliation requires a Flex CSV.');
+        console.log('Live trade reconciliation: IBKR Flex CSV retrieved.');
+        const transactions=await readStocksCafePilotTrades(client,tools,labels,{from,to});
+        const result=compareLiveTradeEvidence({flexCsv:report.body,transactions,from,to});
+        console.log('Live trade reconciliation: '+JSON.stringify({
+          oneToOneMatchesObserved:result.links.length>0,
+          unresolvedBrokerEvidence:result.unresolved>0,
+          unmatchedStocksCafeEvidence:result.unlinkedDestination>0
+        }));
+        return;
       }
       if (values.source==='stockscafe-trades') {
         const evidence=await inspectStocksCafeTransactions(client,tools,labels);

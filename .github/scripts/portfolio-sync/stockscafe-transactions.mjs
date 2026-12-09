@@ -1,3 +1,4 @@
+import {validDate} from './trade-dry-run.mjs';
 import {dataPayloads,portfolioLabels,schemaAllows,scopeCandidates} from './coverage.mjs';
 
 const normalize = key => key.toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -106,4 +107,77 @@ export async function inspectStocksCafeTransactions(client,tools,labelsResult) {
       noteFieldReturned:noteFields.some(key=>rows.some(row=>row.has(key)))};
   }
   return requests.length && evidence.status==='no-usable-inputs' ? {...evidence,status:'transaction-read-failed'} : evidence;
+}
+
+function transactionList(result) {
+  const payload=dataPayloads(result)[0];
+  function select(value,depth=0) {
+    if (Array.isArray(value)) return value;
+    if (!value || typeof value!=='object' || depth>=4) return undefined;
+    for (const key of ['transactions','items','rows','data','result']) {
+      const list=select(value[key],depth+1);
+      if (list) return list;
+    }
+    return undefined;
+  }
+  return select(payload);
+}
+
+export async function readStocksCafePilotTrades(client,tools,labelsResult,{from,to}) {
+  const pilot=portfolioLabels(labelsResult).find(({label})=>label==='Investment Main');
+  if (!pilot || !identifier(pilot.id)) throw Error('StocksCafe pilot portfolio ID unavailable.');
+  const tool=tools.get('get_transactions');
+  const schema=tool?.inputSchema;
+  const fields=new Map(Object.keys(schema?.properties??{}).map(key=>[normalize(key),key]));
+  const start=fields.get('startdate'),end=fields.get('enddate');
+  const limit=fields.get('limit'),offset=fields.get('offset');
+  if (![start,end,limit,offset].every(Boolean)) throw Error('StocksCafe trade pagination schema unavailable.');
+  const argsForPage=(offsetValue)=>({[start]:from,[end]:to,[limit]:20,[offset]:offsetValue});
+  const args=argsForPage(0);
+  if (!Object.entries(args).every(([key,value])=>schemaAllows(schema.properties[key],value,schema))) {
+    throw Error('StocksCafe transaction filters unavailable.');
+  }
+  const scopedTool={...tool,inputSchema:{...schema,required:(schema.required??[])
+    .filter(key=>!Object.hasOwn(args,key))}};
+  const scopes=scopeCandidates(scopedTool,pilot);
+  for (const {args:scope} of scopes) {
+    const result=await client.read('get_transactions',{...args,...scope}).catch(()=>null);
+    if (!result) continue;
+    const rows=[];
+    const ids=new Set();
+    let page=result;
+    for (let pageNumber=0;pageNumber<20;pageNumber++) {
+      const parsed=transactionRows(page);
+      // An explicit empty transaction list ends paging. An unreadable payload
+      // or partially parsed page cannot establish coverage.
+      const list=transactionList(page);
+      if (!Array.isArray(list) || list.length!==parsed.length) break;
+      if (!parsed.length) {
+        if (ids.size) return rows;
+        break;
+      }
+      if (parsed.some(row=>String(row.get('labelid'))!==String(pilot.id))) break;
+      let invalid=false;
+      for (const row of parsed) {
+        const id=identifier(row.get('transactionid'));
+        if (!id || ids.has(id)) {invalid=true;break;}
+        ids.add(id);
+        const date=row.get('date');
+        if (!validDate(date) || date<from || date>to) {invalid=true;break;}
+        if (row.get('exchange')!=='USX' || row.get('currency')!=='USD') continue;
+        const type=String(row.get('type')).toUpperCase();
+        if (type==='0' || type==='FEES') continue;
+        const side=['BUY','1'].includes(type) ? 'BUY' : ['SELL','-1'].includes(type) ? 'SELL' : null;
+        if (!side || row.get('fees')==null || row.get('shares')==null || row.get('price')==null) {
+          invalid=true;
+          break;
+        }
+        rows.push({id,date,symbol:row.get('symbol'),side,currency:'USD',
+          quantity:String(row.get('shares')),price:String(row.get('price')),fee:String(row.get('fees'))});
+      }
+      if (invalid || pageNumber===19) break;
+      page=await client.read('get_transactions',{...argsForPage(ids.size),...scope});
+    }
+  }
+  throw Error('StocksCafe transaction coverage could not be verified.');
 }

@@ -12,7 +12,7 @@ const exportFields = [
 ];
 const usListings = new Set(['NASDAQ','NYSE']);
 
-function validDate(date) {
+export function validDate(date) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && new Date(date).toJSON()?.slice(0,10) === date;
 }
 
@@ -130,4 +130,50 @@ export function dryRunTrades({flexCsv,stocksCafeCsv,from,to,account,portfolio}) 
       : matchingRows === 1 && matchingFills === 1 ? 'unique-looking-match-review' : 'ambiguous-match-review';
     return {...trade,status:result,matchingRows,matchingFills};
   })};
+}
+
+function tradeFeeEvidence(trade) {
+  const side=trade.side==='BUY' ? 1n : -1n;
+  return trade.fee===undefined
+    ? String(side*(BigInt(cents(trade.net))-BigInt(cents(trade.gross))))
+    : cents(trade.fee);
+}
+
+export function compareLiveTradeEvidence({flexCsv,transactions,from,to}) {
+  if (!validDate(from) || !validDate(to) || from>to) throw Error('Invalid trade comparison window.');
+  const inWindow=row=>row.date>=from && row.date<=to;
+  const source=parseFlex(flexCsv);
+  const sourceIds=group(source,row=>JSON.stringify([row.account,row.executionId]));
+  const corrections=new Set(source.filter(row=>row.originalTradeId)
+    .map(row=>JSON.stringify([row.account,row.originalTradeId])));
+  const pilot=source.filter(trade=>inWindow(trade) && usListings.has(trade.listingExchange)
+    && trade.assetClass==='STK' && trade.currency==='USD');
+  const review=pilot.filter(trade=>!trade.executionId ||
+    sourceIds.get(JSON.stringify([trade.account,trade.executionId])).length!==1 ||
+    trade.needsReview || corrections.has(JSON.stringify([trade.account,trade.tradeId])) ||
+    trade.detail!=='EXECUTION' || trade.transactionType!=='ExchTrade' ||
+    trade.commissionCurrency!=='USD' || !['BUY','SELL'].includes(trade.side));
+  const onHold=new Set(review);
+  const eligible=pilot.filter(trade=>!onHold.has(trade));
+  const key=trade=>JSON.stringify([trade.date,trade.symbol,trade.side,trade.currency,
+    magnitude(trade.quantity),magnitude(trade.price),tradeFeeEvidence(trade)]);
+  const sourceGroups=group(eligible,key);
+  const targetGroups=group(transactions,key);
+  const links=[];
+  let unresolved=review.length;
+  const totalDestination=new Set(transactions.map(row=>row.id));
+  if (totalDestination.has(undefined) || totalDestination.size!==transactions.length) {
+    throw Error('StocksCafe transaction IDs were not unique.');
+  }
+  for (const [evidence,fills] of sourceGroups) {
+    const matches=targetGroups.get(evidence)??[];
+    if (fills.length!==1 || matches.length!==1) {
+      unresolved+=fills.length;
+      continue;
+    }
+    // These are candidate links. Legacy rows have no broker execution reference.
+    const [trade]=fills;
+    links.push({account:trade.account,executionId:trade.executionId,destinationId:matches[0].id});
+  }
+  return {links,unresolved,unlinkedDestination:transactions.length-links.length};
 }

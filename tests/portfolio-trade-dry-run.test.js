@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dryRunTrades} from '../.github/scripts/portfolio-sync/trade-dry-run.mjs';
+import {compareLiveTradeEvidence,dryRunTrades} from '../.github/scripts/portfolio-sync/trade-dry-run.mjs';
 
 const fields = [
   'ClientAccountID','CurrencyPrimary','AssetClass','Symbol','ListingExchange','TradeID','TradeDate',
@@ -44,4 +44,19 @@ test('trade replay holds repeated identities, corrections and identical-looking 
   assert.deepEqual(run([fill,correction],[destination]).map(row=>row.status),['trade-review','trade-review']);
   correction[16]='';
   assert.deepEqual(run([fill,correction],[destination]).map(row=>row.status),['ambiguous-match-review','ambiguous-match-review']);
+});
+
+test('live comparison proposes a unique ID pair, and holds indistinguishable executions across accounts',()=>{
+  const trade={id:'destination-fixture',date:'2026-11-18',symbol:'DEMO',side:'BUY',currency:'USD',
+    quantity:'1',price:'148.98',fee:'1.09'};
+  const compare=(fills,transactions=[trade])=>compareLiveTradeEvidence({
+    flexCsv:[fields,...fills].map(row=>row.join(',')).join('\n'),
+    transactions,from:'2026-11-04',to:'2026-12-08'
+  });
+  assert.deepEqual(compare([fill]),{links:[{account:'demo',executionId:'exec-1',destinationId:'destination-fixture'}],
+    unresolved:0,unlinkedDestination:0});
+  const other=[...fill];
+  other[0]='other-fixture';
+  assert.deepEqual(compare([fill,other]),{links:[],unresolved:2,unlinkedDestination:1});
+  assert.throws(()=>compare([fill],[trade,trade]),/IDs were not unique/);
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inspectStocksCafeTransactions} from '../.github/scripts/portfolio-sync/stockscafe-transactions.mjs';
+import {inspectStocksCafeTransactions,readStocksCafePilotTrades} from '../.github/scripts/portfolio-sync/stockscafe-transactions.mjs';
 
 const schema={properties:{portfolio:{type:'integer'},limit:{type:'integer',maximum:50}},required:['portfolio']};
 const tools=new Map([['get_transactions',{inputSchema:schema}]]);
@@ -41,4 +41,28 @@ test('transaction audit reports unrecognized required schema inputs without logg
   assert.equal(report.status,'no-usable-inputs');
   assert.equal(report.unrecognizedRequired,1);
   assert.doesNotMatch(JSON.stringify(report),/private/);
+});
+
+test('pilot reads to the end of the window and requires every returned label ID to match',async()=>{
+  const pagedTools=new Map([['get_transactions',{inputSchema:{
+    required:['portfolio'],properties:{...schema.properties,startDate:{type:'string'},
+      endDate:{type:'string'},offset:{type:'integer'}}
+  }}]]);
+  const pageOffsets=[];
+  const from='2026-11-01',to='2026-11-30';
+  const trade={...row,labelId:123,shares:row.quantity,exchange:'USX',currency:'USD',fees:1.09,type:'BUY'};
+  const client={read:async(name,args)=>{
+    assert.equal(name,'get_transactions');
+    assert.equal(args.portfolio,123);
+    assert.equal(args.startDate,from);
+    assert.equal(args.endDate,to);
+    pageOffsets.push(args.offset);
+    return response(args.offset===0 ? [trade] : []);
+  }};
+  assert.deepEqual(await readStocksCafePilotTrades(client,pagedTools,labels,{from,to}),[
+    {id:'private-id',date:from,side:'BUY',symbol:'DEMO',currency:'USD',quantity:'4',price:'12',fee:'1.09'}
+  ]);
+  assert.deepEqual(pageOffsets,[0,1]);
+  await assert.rejects(readStocksCafePilotTrades({read:async()=>response([{...trade,labelId:321}])},
+    pagedTools,labels,{from,to}),/coverage/);
 });
