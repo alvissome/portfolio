@@ -1,0 +1,48 @@
+import {writeFile} from 'node:fs/promises';
+import {parseArgs} from 'node:util';
+import {retrieveFlex} from './flex.mjs';
+import {connectStocksCafe,readTools} from './stockscafe.mjs';
+
+async function main() {
+  const {values} = parseArgs({options:{
+    source:{type:'string',default:'both'}, from:{type:'string'}, to:{type:'string'}, 'catalog-file':{type:'string'}
+  }});
+  if (!['both','stockscafe','ibkr'].includes(values.source)) throw Error('Unknown audit source.');
+  if (values['catalog-file'] && (process.env.GITHUB_ACTIONS || values.source==='ibkr')) {
+    throw Error('Schema files are supported only for a private local StocksCafe audit.');
+  }
+  if (values.source!=='ibkr') {
+    const client=await connectStocksCafe({token:process.env.STOCKSCAFE_MCP_READ_TOKEN});
+    try {
+      const catalog=await client.listTools();
+      const tools=new Map(catalog.map(tool=>[tool.name,tool]));
+      const found=readTools.filter(name=>tools.has(name));
+      let calls=0;
+      for (const name of ['get_access_info','list_portfolio_labels']) {
+        const tool=tools.get(name);
+        if (tool && !tool.inputSchema.required?.length) {
+          await client.read(name);
+          calls++;
+        }
+      }
+      if (values['catalog-file']) {
+        await writeFile(values['catalog-file'],JSON.stringify(catalog,null,2)+'\n',{flag:'wx',mode:0o600});
+      }
+      console.log(`StocksCafe MCP: ${found.length}/${readTools.length} documented read tools discovered, ${calls} account-access checks succeeded.`);
+    } finally {
+      await client.close();
+    }
+  }
+  if (values.source!=='stockscafe') {
+    const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID,
+      from:values.from,to:values.to});
+    console.log(`IBKR Flex: downloaded a ${report.format.toUpperCase()} report; execution fields and coverage pending validation.`);
+  }
+}
+
+main().catch(error=>{
+  // Never surface provider payloads, response URLs, account records or CLI arguments.
+  const safe=/^(StocksCafe (?:initialize|notifications\/initialized|tools\/(?:list|call)) (?:failed \((?:HTTP \d{3})\)\.|failed at the MCP layer\.|returned an unreadable response or connection failure\.)|Flex (?:SendRequest|GetStatement) failed \((?:\d{4}|HTTP \d{3}|network)\)\.|Set (?:STOCKSCAFE_MCP_READ_TOKEN|IBKR_FLEX_TOKEN and IBKR_FLEX_QUERY_ID) securely\.)$/;
+  console.error(safe.test(error?.message) ? error.message : 'Portfolio source audit failed. Check the source, connection, or audit arguments.');
+  process.exitCode=1;
+});

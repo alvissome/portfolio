@@ -1,0 +1,36 @@
+name: Personal portfolio source audit
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Read-only connection to verify"
+        type: choice
+        default: both
+        options: [both, stockscafe, ibkr]
+
+permissions:
+  contents: read
+concurrency:
+  group: personal-portfolio-source-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.repository == 'alvissome/portfolio' && github.ref == 'refs/heads/main'
+    environment: portfolio-source-audit
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify personal report access
+        run: node .github/scripts/portfolio-sync/audit.mjs --source "$AUDIT_SOURCE"
+        env:
+          AUDIT_SOURCE: ${{ inputs.source }}
+          STOCKSCAFE_MCP_READ_TOKEN: ${{ inputs.source != 'ibkr' && secrets.STOCKSCAFE_MCP_READ_TOKEN || '' }}
+          IBKR_FLEX_TOKEN: ${{ inputs.source != 'stockscafe' && secrets.IBKR_FLEX_TOKEN || '' }}
+          IBKR_FLEX_QUERY_ID: ${{ inputs.source != 'stockscafe' && secrets.IBKR_FLEX_QUERY_ID || '' }}

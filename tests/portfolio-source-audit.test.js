@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {retrieveFlex} from '../.github/scripts/portfolio-sync/flex.mjs';
+import {connectStocksCafe} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
+import {compareAccountExports} from '../.github/scripts/portfolio-sync/compare.mjs';
+import {reconcileExecutions} from '../.github/scripts/portfolio-sync/reconcile.mjs';
+
+const ack='<FlexStatementResponse><Status>Success</Status><ReferenceCode>123</ReferenceCode><Url>https://example.invalid</Url></FlexStatementResponse>';
+const error=code=>`<FlexStatementResponse><Status>Fail</Status><ErrorCode>${code}</ErrorCode><ErrorMessage>private</ErrorMessage></FlexStatementResponse>`;
+
+test('Flex polls with bounded delays and ignores the returned URL',async()=>{
+  const responses=[ack,error('1019'),'<?xml version="1.0"?><FlexQueryResponse><FlexStatements /></FlexQueryResponse>'];
+  const urls=[],delays=[];
+  const result=await retrieveFlex({token:'12345',queryId:'67890',from:'2026-10-01',to:'2026-10-31',
+    fetcher:async(url,options)=>{
+      urls.push(url);
+      assert.equal(options.redirect,'error');
+      return new Response(responses.shift());
+    },
+    sleep:async n=>delays.push(n)});
+  assert.equal(result.format,'xml');
+  assert.equal(urls[0].searchParams.get('fd'),'20261001');
+  assert.equal(urls[0].searchParams.get('td'),'20261031');
+  assert.equal(urls[1].searchParams.get('q'),'123');
+  assert.equal(urls[1].hostname,urls[0].hostname);
+  assert.deepEqual(delays,[1000,5000]);
+});
+
+test('Flex stops on invalid credentials or exhausted throttling and suppresses provider details',async()=>{
+  const base={token:'12345',queryId:'98765',sleep:async()=>{}};
+  await assert.rejects(retrieveFlex({...base,fetcher:async()=>new Response(error('1012'))}),
+    {message:'Flex SendRequest failed (1012).'});
+  let count=0;
+  await assert.rejects(retrieveFlex({...base,fetcher:async()=>{
+    count++;
+    return new Response('',{status:429});
+  }}),{message:'Flex SendRequest failed (HTTP 429).'});
+  assert.equal(count,7);
+  await assert.rejects(retrieveFlex({...base,from:'2026-02-30',to:'2026-03-01',fetcher:()=>assert.fail()}),/Invalid Flex date/);
+});
+
+test('StocksCafe discovers paginated tools, accepts MCP events and refuses write tools',async()=>{
+  const calls=[];
+  const client=await connectStocksCafe({token:'sc_mcp_fixture',fetcher:async(url,options)=>{
+    assert.equal(url,'https://mcp.stocks.cafe/mcp');
+    assert.equal(options.headers.Authorization,'Bearer sc_mcp_fixture');
+    if (options.method==='DELETE') {
+      assert.equal(options.headers['Mcp-Session-Id'],'example-session');
+      return new Response(null,{status:204});
+    }
+    const {id,method,params}=JSON.parse(options.body);
+    calls.push(method);
+    const json=result=>({jsonrpc:'2.0',id,result});
+    if (method==='initialize') return Response.json(json({protocolVersion:'2025-03-26',capabilities:{tools:{}}}),
+      {headers:{'Mcp-Session-Id':'example-session'}});
+    assert.equal(options.headers['Mcp-Session-Id'],'example-session');
+    if (method==='notifications/initialized') return new Response(null,{status:202});
+    if (method==='tools/list') return Response.json(json(params.cursor
+      ? {tools:[{name:'add_transaction',inputSchema:{type:'object'}}]}
+      : {tools:[{name:'get_holdings',inputSchema:{type:'object'}}],nextCursor:'page-2'}));
+    return new Response(`event: message\ndata: ${JSON.stringify(json({content:[]}))}\n\n`,
+      {headers:{'Content-Type':'text/event-stream'}});
+  }});
+  assert.deepEqual((await client.listTools()).map(tool=>tool.name),['get_holdings','add_transaction']);
+  await assert.rejects(client.read('add_transaction'),/outside the read-only allowlist/);
+  assert.deepEqual(await client.read('get_holdings'),{content:[]});
+  assert.deepEqual(calls,['initialize','notifications/initialized','tools/list','tools/list','tools/call']);
+  await client.close();
+});
+
+test('StocksCafe rejects unauthenticated or faulty MCP responses without exposing contents',async()=>{
+  await assert.rejects(connectStocksCafe({token:'sc_mcp_fixture',fetcher:async()=>new Response('private',{status:401})}),
+    {message:'StocksCafe initialize failed (HTTP 401).'});
+});
+
+const header='Symbol\tExchange\tName\tCurrency\tShares\tAveragePrice\tClose\tCostInBaseCurrency\tValueInBaseCurrency\tProfitAndLossPlusDividendInBaseCurrency\tDividendPercent';
+const holding='XYZ\tUSX\tExample\tUSD\t1.5\t20\t22\t40\t44\t6\t0.5%';
+const cash='CASH\t\t\tSGD\t0';
+const tsv=(row=holding,balance=cash)=>[header,row,balance].filter(Boolean).join('\n');
+const sample=()=>({cash:tsv(),srs:tsv(),cpf:tsv()});
+test('TSV comparison reports changed account fields and keeps unknown cash distinct from zero',()=>{
+  assert.equal(compareAccountExports(sample(),sample()).equivalent,true);
+  const candidate=sample();
+  candidate.srs=tsv(holding.replace('\t1.5\t','\t1.25\t'),'');
+  candidate.cpf=tsv(holding.replace(/^XYZ/,'ABC'));
+  const diff=compareAccountExports(sample(),candidate);
+  assert.equal(diff.equivalent,false);
+  assert.deepEqual(diff.accounts.srs.changed,[{listing:['USX','XYZ'],fields:['Shares']}]);
+  assert.equal(diff.accounts.srs.cash,'unverified');
+  assert.deepEqual(diff.accounts.cpf.missing,[['USX','XYZ']]);
+  assert.deepEqual(diff.accounts.cpf.extra,[['USX','ABC']]);
+});
+
+const first={account:'fixture-account',executionId:'one',portfolio:'p',listing:'ABC',date:'2026-10-09',
+  side:'BUY',currency:'USD',quantity:'1.50',price:'22.00',commissionCurrency:'USD',commission:'1.0'};
+const second={...first,executionId:'two'};
+const existing={...first,id:'destination',quantity:'1.5'};
+const link={account:first.account,executionId:first.executionId,destinationId:existing.id};
+const reconcile=options=>reconcileExecutions({broker:[first,second],destination:[existing],complete:true,...options});
+const statuses=report=>report.records.map(row=>row.status);
+
+test('distinct identical fills require explicit links and remain distinct on rerun',()=>{
+  assert.deepEqual(statuses(reconcile({links:[link]})),['matched','ambiguous-legacy-match']);
+  assert.deepEqual(statuses(reconcile({})),['ambiguous-legacy-match','ambiguous-legacy-match']);
+  assert.deepEqual(statuses(reconcile({broker:[first,first]})),['duplicate-source-id']);
+  assert.throws(()=>reconcile({links:[link,{...link,executionId:'two'}]}),/unique/);
+});
+
+test('correction, missing coverage, fees and fractional execution discrepancies are held for review',()=>{
+  assert.deepEqual(statuses(reconcile({broker:[first,{...second,originalExecutionId:'one'}],links:[link]})),
+    ['correction-review','correction-review']);
+  assert.deepEqual(statuses(reconcile({complete:false,links:[link]})),['coverage-unverified','coverage-unverified']);
+  assert.deepEqual(statuses(reconcile({destination:[{...existing,commission:'1.25'}],links:[link]})),
+    ['linked-record-differs','unmatched-review']);
+  const report=reconcile({broker:[{...first,quantity:'0.75'}],links:[link],unsupported:['fx','transfer']});
+  assert.deepEqual(statuses(report),['linked-record-differs']);
+  assert.deepEqual(report.unsupported,['fx','transfer']);
+});
