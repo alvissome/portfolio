@@ -150,10 +150,10 @@ test('StocksCafe portfolio audit calls each declared scope and never counts an u
     ['get_portfolio_summary',{inputSchema:{properties:{}}}]
   ]);
   const labels={structuredContent:{labels:Array.from({length:5},(_,i)=>({id:'id-'+i,name:'fixture-'+i}))}};
-  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels),{labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:4});
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels),{labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:4,scopedCalls:5,successfulReads:5});
   assert.equal(calls.length,5);
   assert.ok(calls.every(([name])=>name==='get_holdings'));
-  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools),{labelsRecognized:0,scopeConfirmed:false,holdings:0,cash:0});
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools),{labelsRecognized:0,scopeConfirmed:false,holdings:0,cash:0,scopedCalls:0,successfulReads:0});
   assert.equal(calls.length,5);
 });
 
@@ -169,6 +169,25 @@ test('scoped labels can come from nested JSON or fenced MCP text',async()=>{
     return {structuredContent:{holdings:[{symbol:'XYZ',shares:'1'}]}};
   }};
   assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels),
-    {labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:0});
+    {labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:0,scopedCalls:5,successfulReads:5});
   assert.deepEqual(calls,[['private-0'],['private-1'],['private-2'],['private-3'],['private-4']]);
+});
+
+
+test('portfolio evidence can come from an explicitly labelled grouped response or nullable MCP filters',async()=>{
+  const ids=[1,2,3,4,5];
+  const labels={structuredContent:{labels:ids.map(id=>({id,name:'fixture-'+id}))}};
+  const combined=[{structuredContent:{positions:ids.map(portfolio_id=>({portfolio_id,symbol:'XYZ',shares:1}))}},
+    {structuredContent:{cashBalance:100,byPortfolio:[{portfolio_label:'fixture-1',cashBalance:0}]}}];
+  const tools=new Map([['get_portfolio_summary',{inputSchema:{properties:{
+    portfolio_label_id:{anyOf:[{type:'integer'},{type:'null'}]}
+  }}}]]);
+  const calls=[];
+  const client={read:async(name,args)=>{
+    calls.push(args.portfolio_label_id);
+    return args.portfolio_label_id===5 ? null : {structuredContent:{cashBalance:0}};
+  }};
+  assert.deepEqual(await inspectStocksCafePortfolioCoverage(client,tools,labels,combined),
+    {labelsRecognized:5,scopeConfirmed:true,holdings:5,cash:4,scopedCalls:4,successfulReads:3});
+  assert.deepEqual(calls,[2,3,4,5]);
 });

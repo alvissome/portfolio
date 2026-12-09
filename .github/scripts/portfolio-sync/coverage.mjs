@@ -11,7 +11,7 @@ function isCashAmount(value) {
     (/^[A-Z]{3}$/.test(key) || ['amount', 'balance', 'value'].includes(key)) && isAmount(amount));
 }
 
-export function inspectStocksCafeResults(holdings, summary) {
+function inspectStocksCafePayloads(holdingPayloads, summaryPayloads) {
   const coverage = {holdings:false,cash:false};
   function inspect(value, includeHoldings, depth=0) {
     if (!value || typeof value !== 'object' || depth>15) return;
@@ -30,9 +30,13 @@ export function inspectStocksCafeResults(holdings, summary) {
     for (const item of Object.values(value)) inspect(item,includeHoldings,depth+1);
   }
 
-  for (const value of dataPayloads(holdings)) inspect(value,true);
-  for (const value of dataPayloads(summary)) inspect(value,false);
+  for (const value of holdingPayloads) inspect(value,true);
+  for (const value of summaryPayloads) inspect(value,false);
   return coverage;
+}
+
+export function inspectStocksCafeResults(holdings, summary) {
+  return inspectStocksCafePayloads(dataPayloads(holdings),dataPayloads(summary));
 }
 
 function dataPayloads(result) {
@@ -79,33 +83,94 @@ function portfolioLabels(result) {
   return new Set(ids).size===ids.length ? labels : [];
 }
 
+const idFilters=new Set(['portfolioid','portfoliolabelid','portfolioids','portfoliolabelids','labelid','labelids']);
+const nameFilters=new Set(['portfoliolabel','portfoliolabels','portfolioname','portfolionames','label','labels']);
+
+function schemaAllows(schema,value,root,depth=0) {
+  if (!schema || depth>8) return false;
+  if (schema.$ref?.startsWith('#/$defs/')) {
+    return schemaAllows(root.$defs?.[schema.$ref.slice(8)],value,root,depth+1);
+  }
+  const variants=schema.anyOf || schema.oneOf;
+  if (Array.isArray(variants)) return variants.some(option=>schemaAllows(option,value,root,depth+1));
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false;
+  if (Object.hasOwn(schema,'const')) return schema.const===value;
+  if (Array.isArray(value)) {
+    return (schema.type==='array' || schema.type?.includes?.('array')) &&
+      value.every(item=>schemaAllows(schema.items,item,root,depth+1));
+  }
+  if (!schema.type) return Array.isArray(schema.enum);
+  const type=typeof value;
+  return schema.type===type || (Array.isArray(schema.type) && schema.type.includes(type))
+    || (schema.type==='integer' && Number.isInteger(value));
+}
+
 function scopeArguments(tool, {label,id}) {
   const schema=tool?.inputSchema;
   for (const [key,property] of Object.entries(schema?.properties||{})) {
     const name=normalize(key);
-    const value=['portfolioid','portfoliolabelid','portfolioids','portfoliolabelids','labelid','labelids'].includes(name) ? id
-      : ['portfoliolabel','portfoliolabels','portfolioname','portfolionames','label','labels'].includes(name) ? label : undefined;
+    const value=idFilters.has(name) ? id : nameFilters.has(name) ? label : undefined;
     if (value==null || (schema.required||[]).some(required=>required!==key)) continue;
-    if (property.type==='array' && property.items?.type===typeof value) return {[key]:[value]};
-    if (property.type===typeof value && !['portfolioids','portfoliolabelids','labelids','portfoliolabels','portfolionames','labels'].includes(name)) return {[key]:value};
+    for (const argument of [[value],value]) {
+      if (schemaAllows(property,argument,schema)) return {[key]:argument};
+    }
   }
   return null;
 }
 
-export async function inspectStocksCafePortfolioCoverage(client,tools,labelsResult) {
+function portfolioFromRow(row,portfolios) {
+  const fields=new Map(Object.entries(row).map(([key,value])=>[normalize(key),value]));
+  const id=fields.get('portfolioid') ?? fields.get('portfoliolabelid') ?? fields.get('labelid');
+  const label=fields.get('portfoliolabel') ?? fields.get('portfolioname') ?? fields.get('portfolio');
+  if (id==null && typeof label!=='string') return undefined;
+  const matching=portfolios.filter(portfolio=>(id==null || (portfolio.id!=null && String(portfolio.id)===String(id)))
+    && (typeof label!=='string'||portfolio.label===label));
+  return matching.length===1 ? matching[0] : null;
+}
+
+function partitionByPortfolio(result,portfolios) {
+  const groups=new Map(portfolios.map(portfolio=>[portfolio,[]]));
+  function visit(node,inherited,depth=0) {
+    if (!node || typeof node!=='object' || depth>15) return;
+    const scope=Array.isArray(node) ? inherited : portfolioFromRow(node,portfolios);
+    const owner=scope===undefined ? inherited : scope;
+    if (owner && !Array.isArray(node)) {
+      // Keep only this row's scalar fields and cash amount fields. A nested
+      // portfolio must be checked under its own label, not the parent's.
+      const row=Object.fromEntries(Object.entries(node).filter(([key,value])=>
+        !value || typeof value!=='object' || cashKeys.has(normalize(key))));
+      groups.get(owner).push(row);
+    }
+    for (const item of Object.values(node)) visit(item,owner,depth+1);
+  }
+  for (const payload of dataPayloads(result)) visit(payload);
+  return groups;
+}
+
+export async function inspectStocksCafePortfolioCoverage(client,tools,labelsResult,combined=[]) {
   const portfolios=portfolioLabels(labelsResult);
-  const totals={labelsRecognized:portfolios.length,scopeConfirmed:portfolios.length===5,holdings:0,cash:0};
+  const totals={labelsRecognized:portfolios.length,scopeConfirmed:portfolios.length===5,holdings:0,cash:0,
+    scopedCalls:0,successfulReads:0};
   if (!totals.scopeConfirmed) return totals;
+  const [holdingsByPortfolio,summaryByPortfolio]=[0,1].map(index=>partitionByPortfolio(combined[index],portfolios));
+  const toolNames=['get_holdings','get_portfolio_summary'];
   for (const portfolio of portfolios) {
+    const direct=inspectStocksCafePayloads(holdingsByPortfolio.get(portfolio),summaryByPortfolio.get(portfolio));
     const results=[];
-    for (const name of ['get_holdings','get_portfolio_summary']) {
+    for (const name of toolNames) {
       const args=scopeArguments(tools.get(name),portfolio);
-      const data=args ? await client.read(name,args).catch(()=>null) : null;
-      results.push(data);
+      if (args && !(direct.holdings && direct.cash)) {
+        totals.scopedCalls++;
+        const result=await client.read(name,args).catch(()=>null);
+        if (result) totals.successfulReads++;
+        results.push(result);
+      } else {
+        results.push(null);
+      }
     }
     const {holdings,cash}=inspectStocksCafeResults(...results);
-    if (holdings) totals.holdings++;
-    if (cash) totals.cash++;
+    if (holdings || direct.holdings) totals.holdings++;
+    if (cash || direct.cash) totals.cash++;
   }
   return totals;
 }

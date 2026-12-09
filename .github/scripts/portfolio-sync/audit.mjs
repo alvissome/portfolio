@@ -52,9 +52,10 @@ async function main() {
         }
       }
       logCoverage('StocksCafe',inspectStocksCafeResults(...data));
-      const scoped=await inspectStocksCafePortfolioCoverage(client,tools,labels);
+      const scoped=await inspectStocksCafePortfolioCoverage(client,tools,labels,data);
       if (scoped.scopeConfirmed) console.log(`StocksCafe scoped evidence: holdings ${scoped.holdings}/5; cash balance ${scoped.cash}/5.`);
       else console.log(`StocksCafe scoped evidence: recognized ${scoped.labelsRecognized} portfolio labels; expected five.`);
+      if (scoped.scopeConfirmed) console.log(`StocksCafe scoped requests: ${scoped.successfulReads}/${scoped.scopedCalls} succeeded.`);
     } finally {
       await client.close();
     }
