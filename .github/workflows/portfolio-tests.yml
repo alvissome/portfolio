@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'assets/**'
+      - '.github/scripts/portfolio-sync/**'
+      - '.github/workflows/portfolio-source-audit.yml'
       - 'tests/**'
       - 'package.json'
       - '.github/workflows/portfolio-tests.yml'
