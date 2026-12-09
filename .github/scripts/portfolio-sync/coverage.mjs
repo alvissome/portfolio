@@ -83,6 +83,48 @@ function portfolioLabels(result) {
   return new Set(ids).size===ids.length ? labels : [];
 }
 
+const diagnosticKeys=new Set([
+  'data','result','results','items','type','count','total','summary','holdings','positions','rows','portfolio',
+  'portfolios','portfoliolabel','portfoliolabels','portfolioname','portfolionames','label','labels','labelname',
+  'labelnames','id','ids','labelid','labelids','portfolioid','portfolioids','portfoliolabelid','portfoliolabelids',
+  'filter','filters','query','input','symbol','ticker','exchange','currency','cash','cashbalance','cashbalances',
+  'shares','quantity','byportfolio','groupby','groupbyportfolio','includecash','includeclosed','limit',
+  'offset','page','group','groupbylabel','allowedscope','allowedportfolios','allowedportfoliolabels',
+  'portfoliofilter','portfoliolabelfilter','includedportfolios','includelabels','includetags','tags','tag',
+  'market','labelnamefilter','portfoliolabelname','portfoliolabelnames','portfoliokey','portfoliokeys',
+  'labelkey','labelkeys','accounts','account','portfolioholdings','portfoliosummary','bylabel'
+]);
+
+export function describeStocksCafeScope(tools,labelsResult,combined) {
+  function describePayload(result) {
+    const observed=new Set();
+    function visit(value,depth=0) {
+      if (!value || typeof value!=='object' || depth>10) return;
+      for (const [key,child] of Object.entries(value)) {
+        const normalized=normalize(key);
+        if (diagnosticKeys.has(normalized)) observed.add(normalized);
+        visit(child,depth+1);
+      }
+    }
+    const payloads=dataPayloads(result);
+    for (const value of payloads) visit(value);
+    return {objects:payloads.length,keys:[...observed].sort()};
+  }
+  const labels=portfolioLabels(labelsResult);
+  const schemas=['get_holdings','get_portfolio_summary'].map(name=>{
+    const entries=Object.entries(tools.get(name)?.inputSchema?.properties||{});
+    return {
+      parameters:entries.length,
+      named:entries.map(([key])=>normalize(key)).filter(key=>diagnosticKeys.has(key)).sort()
+    };
+  });
+  return {
+    labelsWithId:labels.filter(row=>row.id!=null).length,
+    labels:describePayload(labelsResult),
+    schemas, holdings:describePayload(combined[0]), summary:describePayload(combined[1])
+  };
+}
+
 const idFilters=new Set(['portfolioid','portfoliolabelid','portfolioids','portfoliolabelids','labelid','labelids']);
 const nameFilters=new Set(['portfoliolabel','portfoliolabels','portfolioname','portfolionames','label','labels']);
 
