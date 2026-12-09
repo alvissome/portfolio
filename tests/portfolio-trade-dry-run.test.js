@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {dryRunTrades} from '../.github/scripts/portfolio-sync/trade-dry-run.mjs';
+
+const fields = [
+  'ClientAccountID','CurrencyPrimary','AssetClass','Symbol','ListingExchange','TradeID','TradeDate',
+  'TransactionType','Quantity','TradePrice','Proceeds','Taxes','IBCommission','IBCommissionCurrency',
+  'NetCash','Notes/Codes','OrigTradeID','OrigTransactionID','Buy/Sell','IBExecID','LevelOfDetail'
+];
+const fill = [
+  'demo','USD','STK','DEMO','NYSE','trade-1','20261118','ExchTrade','1','148.98','-148.98',
+  '-0.09000027','-1.000003','USD','-150.07000327','P','','0','BUY','exec-1','EXECUTION'
+];
+const exportHeader = 'Sell (-1) Buy (1) Fees (0),Exchange,Symbol,Units Purchased or Sold,Price Paid or Received,Date of transaction (YYYY-MM-DD),Currency,Total before fees,Total after fees,Label Name';
+const destination = '1,USX,DEMO,1,148.980000,2026-11-18,USD,148.98,150.07,Main';
+const run = (rows,dest=[]) => dryRunTrades({
+  flexCsv:[fields,...rows].map(row=>row.join(',')).join('\n'),
+  stocksCafeCsv:[exportHeader,...dest].join('\n'),
+  from:'2026-11-04',to:'2026-12-08',account:'demo',portfolio:'Main'
+}).records;
+
+test('trade replay compares individual fills in scope at USD cent precision and preserves original decimals',()=>{
+  const otherFill=[...fill];
+  otherFill[5]='trade-2';
+  otherFill[8]='2';
+  otherFill[10]='-297.96';
+  otherFill[11]='-0.00000459';
+  otherFill[12]='-0.000051';
+  otherFill[14]='-297.96005559';
+  otherFill[19]='exec-2';
+  const records=run([fill,['ClientAccountID','Amount','TradeID'],['demo','50',''],fields,otherFill],
+    [destination,destination.replace(/Main$/,'Other')]);
+  assert.deepEqual(records.map(row=>row.status),['unique-looking-match-review','no-match-review']);
+  assert.equal(records[0].commission,'-1.000003');
+  assert.equal(records[1].net,'-297.96005559');
+});
+
+test('trade replay holds repeated identities, corrections and identical-looking distinct fills',()=>{
+  assert.equal(run([fill,fill],[destination])[0].status,'duplicate-execution-id');
+  const correction=[...fill];
+  correction[5]='trade-2';
+  correction[16]='trade-1';
+  correction[19]='exec-2';
+  assert.deepEqual(run([fill,correction],[destination]).map(row=>row.status),['trade-review','trade-review']);
+  correction[16]='';
+  assert.deepEqual(run([fill,correction],[destination]).map(row=>row.status),['ambiguous-match-review','ambiguous-match-review']);
+});

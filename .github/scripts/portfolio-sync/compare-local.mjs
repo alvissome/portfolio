@@ -3,15 +3,26 @@ import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {compareAccountExports} from './compare.mjs';
 import {reconcileExecutions} from './reconcile.mjs';
+import {dryRunTrades} from './trade-dry-run.mjs';
 
 async function main() {
   if (process.env.GITHUB_ACTIONS) throw Error();
   const {values}=parseArgs({options:{
-    baseline:{type:'string'},candidate:{type:'string'},executions:{type:'string'},output:{type:'string'}
+    baseline:{type:'string'},candidate:{type:'string'},executions:{type:'string'},output:{type:'string'},
+    'flex-trades':{type:'string'},'stockscafe-trades':{type:'string'},
+    from:{type:'string'},to:{type:'string'},account:{type:'string'},portfolio:{type:'string'}
   }});
-  if (!values.output || Boolean(values.executions)===Boolean(values.baseline||values.candidate)) throw Error();
+  const tradeMode=Boolean(values['flex-trades']||values['stockscafe-trades']||
+    values.from||values.to||values.account||values.portfolio);
+  const selected=[tradeMode,Boolean(values.executions),Boolean(values.baseline||values.candidate)];
+  if (!values.output || selected.filter(Boolean).length!==1) throw Error();
   let report;
-  if (values.executions) {
+  if (tradeMode) {
+    const [flexCsv,stocksCafeCsv]=await Promise.all([
+      readFile(values['flex-trades'],'utf8'),readFile(values['stockscafe-trades'],'utf8')
+    ]);
+    report=dryRunTrades({flexCsv,stocksCafeCsv,from:values.from,to:values.to,account:values.account,portfolio:values.portfolio});
+  } else if (values.executions) {
     report=reconcileExecutions(JSON.parse(await readFile(values.executions,'utf8')));
   } else {
     if (!values.baseline || !values.candidate) throw Error();

@@ -48,14 +48,14 @@ Account selection currently comes from the import dialog, outside the TSV. Map a
 - Read-only StocksCafe MCP transport with Bearer auth, initialization, session headers, tool catalog pagination, and a read-tool allowlist. A manual cloud workflow retrieves a catalog and checks documented zero-argument account access calls when available. It prints only summaries/errors and saves no provider outputs. The local command can save a private schema file.
 - Offline comparison of three compatible TSVs through the current account parser. It reports changed fields by listing and account, and distinguishes missing cash from zero. The comparison concerns TSV equivalence only. It does not certify trade history, valuation timing or returns.
 - Offline execution reconciliation using explicit source account/execution to destination-ID links. Same-looking fills never establish identity. Corrections, missing coverage and unresolved legacy records require review. Cash and other unsupported rows can be carried into the report as exceptions.
-- Synthetic provider, compatibility and reconciliation tests. Provider-specific normalization, ledger persistence, actual financial writes and confirmed downstream updates need authenticated data.
+- Offline US equity trade replay from the IBKR Trades CSV and StocksCafe transaction CSV. The audit can check a separate Trades query for execution IDs. Live StocksCafe transaction normalization, ledger persistence, financial writes and downstream refresh still need authenticated validation.
 
 ## Read-only activation
 
 1. Publish reviewed code through a pull request with the owner's approval. Run the standard test suite. This workflow dispatches only from `main`; accepting the reviewed workflow into `main` is needed before it can be used.
 2. In the [personal GitHub repository's environment settings](https://github.com/alvissome/portfolio/settings/environments), create `portfolio-source-audit`. Restrict deployment to the selected **branch** `main`. The workflow cannot run on pull requests and does not need Firebase or email secrets.
 3. In StocksCafe desktop **Account Settings → AI Assistant Access** (mobile **Settings → AI Assistants**), allow an assistant named `portfolio-source-audit`. Select only relevant Investment, CPF-SRS and CPF-IS labels. Leave both transaction and custom-asset write permissions unchecked. Save the one-time token directly as environment secret `STOCKSCAFE_MCP_READ_TOKEN`. Set a renewable expiry, such as the documented default of 90 days. This requires an active Friends of StocksCafe subscription.
-4. In IBKR **Performance & Reports → Flex Queries → Flex Web Service Configuration**, enable the reporting service if needed. Use the current reporting token if already configured. Check existing consumers before regenerating it. The token may cover linked accounts depending on the query. Save the token as `IBKR_FLEX_TOKEN` and the existing StocksCafe Flex Query ID as `IBKR_FLEX_QUERY_ID` in that GitHub environment. Neither credential grants brokerage trading through Flex. Leave any existing IBKR security/IP restrictions in place and verify runner compatibility separately.
+4. In IBKR **Performance & Reports → Flex Queries → Flex Web Service Configuration**, enable the reporting service if needed. Use the current reporting token if already configured. Check existing consumers before regenerating it. The token may cover linked accounts depending on the query. Save the token as `IBKR_FLEX_TOKEN` and the Open Positions and Cash Report query ID as `IBKR_FLEX_QUERY_ID` in that GitHub environment. Save the original Trades query ID separately as `IBKR_FLEX_TRADES_QUERY_ID`. Run the audit with `ibkr-trades` to verify the Trades query without changing the holdings and cash audit. Neither credential grants brokerage trading through Flex. Leave any existing IBKR security/IP restrictions in place and verify runner compatibility separately.
 5. Dispatch **Personal portfolio source audit** for `stockscafe` and `ibkr` separately to isolate connection errors, or `both`. Check the public run only for coarse success/error summaries. The coverage check attempts the documented StocksCafe holdings and summary calls when no required inputs are declared. It examines structured MCP data in memory and looks for open positions and ending cash evidence in Flex CSVs. It reports only observed or unverified per source and data type. An observed field is evidence of at least one response row, without certifying all selected accounts, currency mapping, valuation time or the meaning of the balance. An unverified field can reflect a missing section, unrecognized payload shape or an empty account. No personal payload is logged or retained. The audit checks for Open Positions and Cash Report section evidence separately from populated rows. Missing evidence does not prove the selection in Client Portal. StocksCafe scoped checks run only when five permitted labels can be read and the catalog supplies a usable portfolio filter. Actions reports aggregate coverage counts only.
 6. For field inspection using an authorized private runtime, inject the same variables from secure storage and run:
 
@@ -67,6 +67,19 @@ Account selection currently comes from the import dialog, outside the TSV. Map a
    ```
 
    Directory inputs contain `cash.tsv`, `srs.tsv` and `cpf.tsv`. Use the same valuation date on both sides and keep the inputs and reports outside the checkout. A TSV difference exits with code 2 after saving the private report. The normalized execution input has `broker`, `destination`, optional reviewed `links`, optional `unsupported`, and explicit `complete` coverage. See the synthetic tests for the exact representation. Private output files are created once with owner-only permissions. Never paste credentials into chat, CLI arguments, issue text or workflow inputs.
+
+## Offline US equity trade replay
+
+Use the original IBKR Trades CSV and the StocksCafe **Export as Above** transaction CSV. Export a StocksCafe history that covers the full review window. The account and label below must be checked against the exports before replay.
+
+```sh
+node .github/scripts/portfolio-sync/compare-local.mjs \
+  --flex-trades /private/flex-trades.csv --stockscafe-trades /private/stockscafe-trades.csv \
+  --from YYYY-MM-DD --to YYYY-MM-DD --account "$BROKER_ACCOUNT" \
+  --portfolio "$STOCKSCAFE_LABEL" --output /private/trade-replay.json
+```
+
+The pilot compares NYSE and Nasdaq USD stock executions with StocksCafe USX in the selected label. It compares side, date, symbol, quantity, price and gross and net amounts at USD cent precision. The private report retains original broker decimals and each execution ID. Matching rows are evidence for review because the CSV has no stable StocksCafe transaction ID. Missing, duplicate, corrected and unsupported trades are held for review. Cash and other report sections are outside this replay.
 
 ## Integration gates and recovery
 
