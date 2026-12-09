@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {previewPilotTrade} from '../.github/scripts/portfolio-sync/pilot-preview.mjs';
 import {compareLiveTradeEvidence,dryRunTrades} from '../.github/scripts/portfolio-sync/trade-dry-run.mjs';
 
 const fields = [
@@ -59,4 +60,27 @@ test('live comparison proposes a unique ID pair, and holds indistinguishable exe
   other[0]='other-fixture';
   assert.deepEqual(compare([fill,other]),{links:[],unresolved:2,unlinkedDestination:1});
   assert.throws(()=>compare([fill],[trade,trade]),/IDs were not unique/);
+});
+
+test('pilot preview checks the saved IDs first and proposes only a uniquely absent fill after the cutoff',()=>{
+  const ledger={version:1,window:{from:'2026-11-04',to:'2026-11-18'},
+    links:[{account:'demo',executionId:'exec-1',destinationId:'stable-fixture',
+      portfolio:'Investment Main',date:'2026-11-18'}]};
+  const existing={id:'stable-fixture',date:'2026-11-18',symbol:'DEMO',side:'BUY',currency:'USD',
+    quantity:'1',price:'148.98',fee:'1.09'};
+  const more=[...fill];
+  more[5]='trade-2';
+  more[6]='20261119';
+  more[19]='exec-2';
+  const preview=(rows,transactions=[existing])=>previewPilotTrade({
+    ledger,flexCsv:[fields,...rows].map(row=>row.join(',')).join('\n'),transactions,to:'2026-11-20'
+  });
+  assert.equal(preview([fill]).status,'no-unmatched-fill');
+  const report=preview([fill,more]);
+  assert.equal(report.status,'candidate-for-review');
+  assert.equal(report.candidate.executionId,'exec-2');
+  assert.equal(report.candidate.expectedBrokerCashEffect,'-150.07000327');
+  assert.equal(report.candidate.stocksCafeCashEffectVerified,false);
+  assert.equal(preview([fill,more],[{...existing,id:'different-fixture'}]).status,'verified-mapping-needs-review');
+  assert.equal(preview([fill,more,more]).status,'ambiguous-trade-evidence');
 });

@@ -139,7 +139,7 @@ function tradeFeeEvidence(trade) {
     : cents(trade.fee);
 }
 
-export function compareLiveTradeEvidence({flexCsv,transactions,from,to}) {
+export function compareLiveTradeEvidence({flexCsv,transactions,from,to,collectMissing=false}) {
   if (!validDate(from) || !validDate(to) || from>to) throw Error('Invalid trade comparison window.');
   const inWindow=row=>row.date>=from && row.date<=to;
   const source=parseFlex(flexCsv);
@@ -159,7 +159,7 @@ export function compareLiveTradeEvidence({flexCsv,transactions,from,to}) {
     magnitude(trade.quantity),magnitude(trade.price),tradeFeeEvidence(trade)]);
   const sourceGroups=group(eligible,key);
   const targetGroups=group(transactions,key);
-  const links=[];
+  const links=[], missing=[];
   let unresolved=review.length;
   const totalDestination=new Set(transactions.map(row=>row.id));
   if (totalDestination.has(undefined) || totalDestination.size!==transactions.length) {
@@ -169,11 +169,12 @@ export function compareLiveTradeEvidence({flexCsv,transactions,from,to}) {
     const matches=targetGroups.get(evidence)??[];
     if (fills.length!==1 || matches.length!==1) {
       unresolved+=fills.length;
+      if (collectMissing && fills.length===1 && matches.length===0) missing.push(fills[0]);
       continue;
     }
     // These are candidate links. Legacy rows have no broker execution reference.
     const [trade]=fills;
     links.push({account:trade.account,executionId:trade.executionId,destinationId:matches[0].id});
   }
-  return {links,unresolved,unlinkedDestination:transactions.length-links.length};
+  return {links,unresolved,unlinkedDestination:transactions.length-links.length,...(collectMissing ? {missing} : {})};
 }

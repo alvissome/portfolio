@@ -185,7 +185,7 @@ function portfolioFromRow(row,portfolios) {
   return matching.length===1 ? matching[0] : null;
 }
 
-function partitionByPortfolio(result,portfolios) {
+export function partitionByPortfolio(result,portfolios) {
   const groups=new Map(portfolios.map(portfolio=>[portfolio,[]]));
   function visit(node,inherited,depth=0) {
     if (!node || typeof node!=='object' || depth>15) return;
