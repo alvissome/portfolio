@@ -39,7 +39,7 @@ export function inspectStocksCafeResults(holdings, summary) {
   return inspectStocksCafePayloads(dataPayloads(holdings),dataPayloads(summary));
 }
 
-function dataPayloads(result) {
+export function dataPayloads(result) {
   const payloads=[result?.structuredContent];
   for (const block of Array.isArray(result?.content) ? result.content : []) {
     if (block?.type!=='text' || typeof block.text!=='string') continue;
@@ -54,7 +54,7 @@ function dataPayloads(result) {
   return payloads.filter(value=>value && typeof value==='object');
 }
 
-function portfolioLabels(result) {
+export function portfolioLabels(result) {
   const unique=new Map();
   function labelLists(payload,depth=0) {
     if (!payload || typeof payload!=='object' || depth>6) return [];
@@ -128,7 +128,7 @@ export function describeStocksCafeScope(tools,labelsResult,combined) {
 const idFilters=new Set(['portfolioid','portfoliolabelid','portfolioids','portfoliolabelids','labelid','labelids']);
 const nameFilters=new Set(['portfoliolabel','portfoliolabels','portfolioname','portfolionames','label','labels']);
 
-function schemaAllows(schema,value,root,depth=0) {
+export function schemaAllows(schema,value,root,depth=0) {
   if (!schema || depth>8) return false;
   if (schema.$ref?.startsWith('#/$defs/')) {
     return schemaAllows(root.$defs?.[schema.$ref.slice(8)],value,root,depth+1);
@@ -147,7 +147,7 @@ function schemaAllows(schema,value,root,depth=0) {
     || (schema.type==='integer' && Number.isInteger(value));
 }
 
-function scopeCandidates(tool, {label,id}) {
+export function scopeCandidates(tool, {label,id}) {
   const schema=tool?.inputSchema;
   for (const [key,property] of Object.entries(schema?.properties||{})) {
     const name=normalize(key);
