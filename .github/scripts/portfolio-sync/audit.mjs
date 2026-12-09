@@ -2,6 +2,12 @@ import {writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {retrieveFlex} from './flex.mjs';
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
+import {inspectFlexCsv,inspectStocksCafeResults} from './coverage.mjs';
+
+function logCoverage(source,coverage) {
+  const status = present => present ? 'observed' : 'unverified';
+  console.log(`${source} coverage: holdings ${status(coverage.holdings)}; cash balance ${status(coverage.cash)}.`);
+}
 
 async function main() {
   const {values} = parseArgs({options:{
@@ -29,6 +35,22 @@ async function main() {
         await writeFile(values['catalog-file'],JSON.stringify(catalog,null,2)+'\n',{flag:'wx',mode:0o600});
       }
       console.log(`StocksCafe MCP: ${found.length}/${readTools.length} documented read tools discovered, ${calls} account-access checks succeeded.`);
+      const data = [];
+      for (const name of ['get_holdings','get_portfolio_summary']) {
+        const tool=tools.get(name);
+        if (!tool || tool.inputSchema.required?.length) {
+          console.log(`StocksCafe ${name}: no verified default call.`);
+          data.push(null);
+          continue;
+        }
+        try {
+          data.push(await client.read(name));
+        } catch {
+          console.log(`StocksCafe ${name}: read failed.`);
+          data.push(null);
+        }
+      }
+      logCoverage('StocksCafe',inspectStocksCafeResults(...data));
     } finally {
       await client.close();
     }
@@ -36,7 +58,9 @@ async function main() {
   if (values.source!=='stockscafe') {
     const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID,
       from:values.from,to:values.to});
-    console.log(`IBKR Flex: downloaded a ${report.format.toUpperCase()} report; execution fields and coverage pending validation.`);
+    console.log(`IBKR Flex: downloaded a ${report.format.toUpperCase()} report.`);
+    if (report.format==='csv') logCoverage('IBKR Flex',inspectFlexCsv(report.body));
+    else console.log('IBKR Flex coverage: XML fields unverified.');
   }
 }
 
