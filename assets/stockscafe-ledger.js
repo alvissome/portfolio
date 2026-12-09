@@ -1,5 +1,7 @@
 import {ACCOUNTS,accountForLabel,dateKey,flowValue,makeFlow,number,parseDelimited,stableId,todaySG} from './performance-core.js?v=ytd-20261105';
 
+const reconciliationNote=/\bBALANCE\s+RECONCILIATION\s*[-–—]\s*NOT\s+FRESH\s+FUNDING\b/i;
+
 export async function readCashLedger(text) {
   const rows=parseDelimited(text);
   const header=rows.shift()?.map(value=>value.trim());
@@ -7,7 +9,7 @@ export async function readCashLedger(text) {
   if(!columns.every(name=>header?.includes(name)))throw Error('Choose the StocksCafe cash transaction export.');
   const indexes=columns.map(name=>header.indexOf(name));
   const entries=[],counts=new Map();
-  let excluded=0;
+  let excluded=0,excludedReconciliations=0;
   const today=todaySG();
   for(const cells of rows){
     if(cells.every(cell=>!cell.trim()))continue;
@@ -21,9 +23,11 @@ export async function readCashLedger(text) {
     const key=JSON.stringify([type,date,currency,amount,portfolio]);
     const occurrence=counts.get(key)||0;
     counts.set(key,occurrence+1);
+    // Preserve occurrence-based IDs for actual funding rows in older imports.
+    if(reconciliationNote.test(note)){excludedReconciliations++;continue;}
     entries.push({id:await stableId('stockscafe-cash:'+key+'#'+occurrence),account,date,currency,amount,note,portfolio,kind});
   }
-  return {entries,excluded};
+  return {entries,excluded,excludedReconciliations};
 }
 
 function movementKey(account,date,signedAmount){

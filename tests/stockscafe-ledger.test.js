@@ -80,3 +80,30 @@ test('overlapping reviews on the same boundary date write only newly reviewed ID
   const {patch}=ledgerPatch(entries,new Set(),history);
   assert.deepEqual(patch.settings.cashLedgerReviewed.cash['2025-11-04'],{[second.id]:true});
 });
+
+test('balance-only notes exclude deposits and withdrawals from performance funding',async()=>{
+  const marked='BALANCE RECONCILIATION - NOT FRESH FUNDING. Exclude from dashboard external performance flows.';
+  const funding='DEPOSIT,2025-11-04,SGD,44.5,Funding after balance reconciliation,,,Investment Main';
+  const {entries,excluded,excludedReconciliations}=await readCashLedger(ledger(
+    'DEPOSIT,2025-11-04,USD,44.5,'+marked+',,,Investment Main',
+    'DEPOSIT,2025-11-04,HKD,0.25,'+marked+',,,Investment HK',
+    'WITHDRAW,2025-11-04,USD,-1,Transfer. Balance reconciliation – not fresh funding.,,,Investment Main',
+    funding
+  ));
+  assert.equal(excluded,0);
+  assert.equal(excludedReconciliations,3);
+  assert.deepEqual(entries.map(({kind,currency,amount})=>[kind,currency,amount]),[['contribution','SGD',44.5]]);
+  const selected=new Set(entries.map(entry=>entry.id));
+  const {added,patch}=ledgerPatch(entries,selected,{});
+  assert.equal(added,1);
+  assert.equal(flowValue(Object.values(patch.flows)[0],'cash','broker'),44.5);
+});
+
+test('excluding a marked row preserves the ID of a later equal real deposit',async()=>{
+  const memo='DEPOSIT,2025-11-04,SGD,100,BALANCE RECONCILIATION - NOT FRESH FUNDING,,,Investment SG';
+  const former=await readCashLedger(ledger(memo.replace('NOT FRESH FUNDING','historical note'),deposit));
+  const current=await readCashLedger(ledger(memo,deposit));
+  assert.equal(current.excludedReconciliations,1);
+  assert.equal(current.entries.length,1);
+  assert.equal(current.entries[0].id,former.entries[1].id);
+});
