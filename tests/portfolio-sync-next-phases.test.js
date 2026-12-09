@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {connectStocksCafe,connectStocksCafePilot} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
 import {openPilotJournal} from '../.github/scripts/portfolio-sync/pilot-journal.mjs';
-import {dashboardRefreshReadiness} from '../.github/scripts/portfolio-sync/dashboard-readiness.mjs';
+import {compareDashboardCash,dashboardRefreshReadiness} from '../.github/scripts/portfolio-sync/dashboard-readiness.mjs';
 import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
 import {summarizeCreateSchema} from '../.github/scripts/portfolio-sync/stockscafe-schema-check.mjs';
 import {checkPilotSideEffects,describePilotCreate,runPilotCreate} from '../.github/scripts/portfolio-sync/stockscafe-create-pilot.mjs';
@@ -221,4 +221,19 @@ test('readiness reports missing legacy Investment scope and holds account cash f
   assert.equal(draft.accounts[0].hasCompleteInventory,false);
   assert.equal(draft.accounts[1].hasCompleteInventory,true);
   assert.equal(draft.accounts[1].cash,'not-compared');
+});
+
+test('cash comparison retains explicit zero and does not net discrepancies between labels',()=>{
+  const capturedOn='2026-12-09';
+  const evidence={capturedOn,labels:[
+    {label:'A',exportSgd:'100.10',cashViewSgd:'101.10'},
+    {label:'B',exportSgd:'25.30',cashViewSgd:'24.30'},
+    {label:'C',exportSgd:'0',cashViewSgd:'0.00'}
+  ]};
+  assert.deepEqual(compareDashboardCash(evidence,['A','B','C'],capturedOn),{
+    status:'different',exportSgd:'125.40',cashViewSgd:'125.40',differenceSgd:'0.00'
+  });
+  assert.equal(compareDashboardCash(evidence,['C'],capturedOn).status,'matched');
+  assert.equal(compareDashboardCash(evidence,['missing'],capturedOn).status,'unverified');
+  assert.throws(()=>compareDashboardCash(evidence,['A'],'2026-12-10'),/date or scope/);
 });

@@ -206,7 +206,7 @@ export function partitionByPortfolio(result,portfolios) {
 
 export async function inspectStocksCafePortfolioCoverage(client,tools,labelsResult,combined=[]) {
   const portfolios=portfolioLabels(labelsResult);
-  const totals={labelsRecognized:portfolios.length,scopeConfirmed:portfolios.length===5,holdings:0,cash:0,
+  const totals={labelsRecognized:portfolios.length,scopeConfirmed:[5,6].includes(portfolios.length),holdings:0,cash:0,
     scopedCalls:0,successfulReads:0};
   if (!totals.scopeConfirmed) return totals;
   const [holdingsByPortfolio,summaryByPortfolio]=[0,1].map(index=>partitionByPortfolio(combined[index],portfolios));
