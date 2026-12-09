@@ -12,7 +12,7 @@ const baseFields=['baseCost','baseValue','baseProfitWithDividends'];
 
 export const dashboardSourceLabels=Object.freeze(Object.values(accountLabels).flat());
 
-function moneyCents(raw) {
+export function moneyCents(raw) {
   try {
     const fixed=decimal(raw);
     const [whole,fraction='']=fixed.replace(/^-/,'').split('.');

@@ -1,5 +1,6 @@
 import {previewBrokerDashboard} from './broker-dashboard.mjs';
 import {parseFlexSnapshot} from './reconcile-snapshots.mjs';
+import {reconcileNativeCash} from './native-cash.mjs';
 import {readFile,writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {dashboardRefreshReadiness} from './dashboard-readiness.mjs';
@@ -95,10 +96,12 @@ async function main() {
           const holdingsCsv=await readDashboardHoldingsBaseline(client,tools,labels,capturedOn);
           stage='holdings and cash comparison';
           const report=previewBrokerDashboard({snapshotCsv:snapshot.body,holdingsCsv,through:broker.asOf});
+          const nativeCash=await reconcileNativeCash(client,tools,labels,report.brokerNativeCash,broker.asOf);
           console.log('Dashboard continuity audit: '+JSON.stringify({
             fullHoldingsScope:true,investmentQuantitiesAgree:!report.reviewRequired,
             retirementHoldingsObserved:report.retirement.length>0,
-            brokerNativeCashObserved:Object.keys(report.brokerNativeCash).length>0
+            brokerNativeCashObserved:Object.keys(report.brokerNativeCash).length>0,
+            nativeCash
           }));
         } catch (error) {
           console.error('Dashboard continuity audit stopped: '+JSON.stringify({
