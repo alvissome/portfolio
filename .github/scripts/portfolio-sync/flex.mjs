@@ -17,11 +17,16 @@ function dateParameter(value) {
   return value.replaceAll('-', '');
 }
 
-export async function retrieveFlex({token, queryId, from, to, fetcher=fetch, sleep=delay}) {
+export async function retrieveFlex({token, queryId, from, to, days, fetcher=fetch, sleep=delay}) {
   if (typeof token !== 'string' || !/^\d+$/.test(token) || typeof queryId !== 'string' || !/^\d+$/.test(queryId)) {
     throw Error('Set IBKR_FLEX_TOKEN and IBKR_FLEX_QUERY_ID securely.');
   }
-  const range = from === undefined && to === undefined ? {} : {fd:dateParameter(from),td:dateParameter(to)};
+  const hasDates = from !== undefined || to !== undefined;
+  if (days !== undefined && (hasDates || !Number.isInteger(days) || days < 1 || days > 365)) {
+    throw Error('Invalid Flex lookback.');
+  }
+  const range = hasDates ? {fd:dateParameter(from),td:dateParameter(to)} : {};
+  if (days !== undefined) range.p = String(days);
   if (range.fd > range.td) throw Error('Invalid Flex date range.');
 
   async function request(operation, query, params={}) {

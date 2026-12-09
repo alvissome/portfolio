@@ -27,6 +27,21 @@ test('Flex polls with bounded delays and ignores the returned URL',async()=>{
   assert.deepEqual(delays,[1000,5000]);
 });
 
+test('Flex lookback applies only to SendRequest and excludes explicit dates',async()=>{
+  const urls=[];
+  const responses=[ack,'Col1,Col2\nfield,value'];
+  const base={token:'12345',queryId:'98765',sleep:async()=>{}};
+  await retrieveFlex({...base,days:45,fetcher:async url=>{
+    urls.push(url);
+    return new Response(responses.shift());
+  }});
+  assert.equal(urls[0].searchParams.get('p'),'45');
+  assert.equal(urls[0].searchParams.has('fd'),false);
+  assert.equal(urls[1].searchParams.has('p'),false);
+  await assert.rejects(retrieveFlex({...base,days:45,from:'2026-10-01',to:'2026-10-31',
+    fetcher:()=>assert.fail()}),/Invalid Flex lookback/);
+});
+
 test('Flex stops on invalid credentials or exhausted throttling and suppresses provider details',async()=>{
   const base={token:'12345',queryId:'98765',sleep:async()=>{}};
   await assert.rejects(retrieveFlex({...base,fetcher:async()=>new Response(error('1012'))}),
