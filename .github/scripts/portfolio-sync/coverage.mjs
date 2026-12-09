@@ -147,23 +147,38 @@ function schemaAllows(schema,value,root,depth=0) {
     || (schema.type==='integer' && Number.isInteger(value));
 }
 
-function scopeArguments(tool, {label,id}) {
+function scopeCandidates(tool, {label,id}) {
   const schema=tool?.inputSchema;
   for (const [key,property] of Object.entries(schema?.properties||{})) {
     const name=normalize(key);
-    const value=idFilters.has(name) ? id : nameFilters.has(name) ? label : undefined;
-    if (value==null || (schema.required||[]).some(required=>required!==key)) continue;
-    for (const argument of [[value],value]) {
-      if (schemaAllows(property,argument,schema)) return {[key]:argument};
-    }
+    if ((schema.required||[]).some(required=>required!==key)) continue;
+    const typedId=typeof id==='string' && /^\d+$/.test(id) && Number.isSafeInteger(Number(id))
+      ? Number(id) : id;
+    // StocksCafe exposes a generic 'portfolio' rather than naming the ID
+    // or display label. Validate its type and require a scoped response.
+    const confirmIdentity=name==='portfolio';
+    const values=confirmIdentity ? [id,typedId,label,id==null ? undefined : String(id)]
+      : idFilters.has(name) ? [id] : nameFilters.has(name) ? [label] : [];
+    const args=[...new Set(values.filter(value=>value!=null))]
+      .flatMap(value=>[value,[value]])
+      .filter(argument=>schemaAllows(property,argument,schema))
+      .map(argument=>({args:{[key]:argument},confirmIdentity}));
+    if (args.length) return args;
   }
-  return null;
+  return [];
 }
 
 function portfolioFromRow(row,portfolios) {
   const fields=new Map(Object.entries(row).map(([key,value])=>[normalize(key),value]));
+  const ids=fields.get('labelids') ?? fields.get('portfoliolabelids') ?? fields.get('portfolioids');
   const id=fields.get('portfolioid') ?? fields.get('portfoliolabelid') ?? fields.get('labelid');
   const label=fields.get('portfoliolabel') ?? fields.get('portfolioname') ?? fields.get('portfolio');
+  if (ids!==undefined) {
+    if (!Array.isArray(ids) || ids.length!==1) return null;
+    if (id!=null && String(id)!==String(ids[0])) return null;
+    return portfolios.find(portfolio=>portfolio.id!=null && String(portfolio.id)===String(ids[0])
+      && (typeof label!=='string'||portfolio.label===label)) ?? null;
+  }
   if (id==null && typeof label!=='string') return undefined;
   const matching=portfolios.filter(portfolio=>(id==null || (portfolio.id!=null && String(portfolio.id)===String(id)))
     && (typeof label!=='string'||portfolio.label===label));
@@ -198,21 +213,24 @@ export async function inspectStocksCafePortfolioCoverage(client,tools,labelsResu
   const toolNames=['get_holdings','get_portfolio_summary'];
   for (const portfolio of portfolios) {
     const direct=inspectStocksCafePayloads(holdingsByPortfolio.get(portfolio),summaryByPortfolio.get(portfolio));
-    const results=[];
     for (const name of toolNames) {
-      const args=scopeArguments(tools.get(name),portfolio);
-      if (args && !(direct.holdings && direct.cash)) {
+      if (direct.holdings && direct.cash) break;
+      if (name==='get_portfolio_summary' && direct.cash) continue;
+      for (const {args,confirmIdentity} of scopeCandidates(tools.get(name),portfolio)) {
         totals.scopedCalls++;
         const result=await client.read(name,args).catch(()=>null);
-        if (result) totals.successfulReads++;
-        results.push(result);
-      } else {
-        results.push(null);
+        if (!result) continue;
+        totals.successfulReads++;
+        const payloads=confirmIdentity ? partitionByPortfolio(result,portfolios).get(portfolio) : dataPayloads(result);
+        if (!payloads.length) continue;
+        const coverage=name==='get_holdings' ? inspectStocksCafePayloads(payloads,[]) : inspectStocksCafePayloads([],payloads);
+        direct.holdings ||= coverage.holdings;
+        direct.cash ||= coverage.cash;
+        break;
       }
     }
-    const {holdings,cash}=inspectStocksCafeResults(...results);
-    if (holdings || direct.holdings) totals.holdings++;
-    if (cash || direct.cash) totals.cash++;
+    if (direct.holdings) totals.holdings++;
+    if (direct.cash) totals.cash++;
   }
   return totals;
 }
