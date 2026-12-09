@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {inspectFlexCsv,inspectStocksCafeResults} from '../.github/scripts/portfolio-sync/coverage.mjs';
 import test from 'node:test';
 import {retrieveFlex} from '../.github/scripts/portfolio-sync/flex.mjs';
 import {connectStocksCafe} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
@@ -115,4 +116,24 @@ test('correction, missing coverage, fees and fractional execution discrepancies 
   const report=reconcile({broker:[{...first,quantity:'0.75'}],links:[link],unsupported:['fx','transfer']});
   assert.deepEqual(statuses(report),['linked-record-differs']);
   assert.deepEqual(report.unsupported,['fx','transfer']);
+});
+
+test('StocksCafe coverage recognizes holdings and explicit cash, including zero',()=>{
+  const holdings={structuredContent:{holdings:[{symbol:'XYZ',quantity:'0.5'}]}};
+  assert.deepEqual(inspectStocksCafeResults(holdings,{content:[{type:'text',text:'{"cashBalance":{"SGD":0}}'}]}),
+    {holdings:true,cash:true});
+  assert.deepEqual(inspectStocksCafeResults(holdings,{structuredContent:{nav:200,cashFlow:14}}),{holdings:true,cash:false});
+  assert.deepEqual(inspectStocksCafeResults({structuredContent:{holdings:[{symbol:'CASH',shares:'0'}]}}),
+    {holdings:false,cash:true});
+  assert.deepEqual(inspectStocksCafeResults(undefined,{content:[{type:'text',text:'Cash balance: 1'}]}),
+    {holdings:false,cash:false});
+});
+
+test('Flex coverage tracks open positions and ending cash separately from trades',()=>{
+  const trades='Symbol,Quantity,TradePrice\nXYZ,2,3';
+  const positions='HEADER,Open Positions,Symbol,Quantity,PositionValue\nDATA,Open Positions,XYZ,0.5,9';
+  const cash='HEADER,Cash Report,Currency,EndingCash\nDATA,Cash Report,SGD,0';
+  assert.deepEqual(inspectFlexCsv(trades),{holdings:false,cash:false});
+  assert.deepEqual(inspectFlexCsv([trades,positions,cash].join('\n')),{holdings:true,cash:true});
+  assert.deepEqual(inspectFlexCsv('Symbol,Quantity,PositionValue\nXYZ,,9\nCurrency,EndingCash\nUSD,'),{holdings:false,cash:false});
 });
