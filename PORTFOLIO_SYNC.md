@@ -84,6 +84,23 @@ node .github/scripts/portfolio-sync/compare-local.mjs \
 
 The pilot compares NYSE and Nasdaq USD stock executions with StocksCafe USX in the selected label. It compares side, date, symbol, quantity, price and gross and net amounts at USD cent precision. The private report retains original broker decimals and each execution ID. Matching rows are evidence for review because the CSV has no stable StocksCafe transaction ID. Missing, duplicate, corrected and unsupported trades are held for review. Cash and other report sections are outside this replay.
 
+## Preview the first MCP test
+
+Use verified mappings and read-only credentials in a private runtime. The output contains trade details and is created with owner-only permissions. The public audit workflow cannot use this mode.
+
+```sh
+node .github/scripts/portfolio-sync/audit.mjs --source trade-reconcile \
+  --mappings-file /private/verified-ibkr-stockscafe-mappings.json \
+  --preview-file /private/stockscafe-pilot-preview.json
+```
+
+The preview holds candidates for review if historical mappings differ, evidence is ambiguous or an unmatched fill is outside the verified broker account or cutoff. When multiple eligible fills share the earliest date, the preview requires selection. It shows the broker cash impact. Verify StocksCafe cash behaviour and obtain approval of the exact candidate before any create call.
+
+## Separate verification for the next phases
+
+- Dispatch `dashboard-holdings` to check which importer fields are populated in scoped StocksCafe holdings. GitHub reports portfolio coverage totals and no holding values. This checks whether values are returned. Before using them in the dashboard, verify currencies, valuation timestamps, base-currency cost and dividend semantics against private, same-date exports.
+- The single-create pilot has an approval digest and a durable journal interface that claims the execution before a create attempt. The tests use a simulated connector and journal. A provider adapter and private durable journal still need verification. The separate write grant stays scoped to Investment Main, and the exact first write awaits approval. The audit client exposes only read methods. In a private runtime, set `STOCKSCAFE_MCP_PILOT_TOKEN` securely and run `audit.mjs --source stockscafe-create-schema --catalog-file /private/stockscafe-pilot-schema.json` to inspect a separately approved Investment Main grant. This mode negotiates the MCP session and lists tools with no transaction call.
+
 ## Integration gates and recovery
 
 - Obtain authenticated schemas, private, comparable holdings and an overlapping Flex and StocksCafe trade period. Build normalization after verifying fields and compare identical-looking fills, corrections, commissions, currencies, settlement dates and account mappings. Establish a reviewed latest-reconciled period, verified retrieval coverage and a funded/manual cash path before considering writes.
