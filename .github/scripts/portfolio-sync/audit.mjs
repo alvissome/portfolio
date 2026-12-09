@@ -19,10 +19,10 @@ async function main() {
   const {values} = parseArgs({options:{
     source:{type:'string',default:'both'}, from:{type:'string'}, to:{type:'string'}, 'catalog-file':{type:'string'},
     'mappings-file':{type:'string'}, 'preview-file':{type:'string'},
-    'holdings-baseline':{type:'string'}, 'holdings-diff':{type:'string'}, 'holdings-cash':{type:'string'}
+    'holdings-baseline':{type:'string'}, 'holdings-diff':{type:'string'}, 'holdings-cash':{type:'string'}, 'holdings-broker-cash':{type:'string'}
   }});
   if (!['both','stockscafe','ibkr','ibkr-trades','stockscafe-trades','trade-reconcile','dashboard-holdings','stockscafe-create-schema'].includes(values.source)) throw Error('Unknown audit source.');
-  const compareHoldings=Boolean(values['holdings-baseline']||values['holdings-diff']||values['holdings-cash']);
+  const compareHoldings=Boolean(values['holdings-baseline']||values['holdings-diff']||values['holdings-cash']||values['holdings-broker-cash']);
   if (compareHoldings && (process.env.GITHUB_ACTIONS || values.source!=='dashboard-holdings' ||
     !values['holdings-baseline'] || !values['holdings-diff'])) throw Error('Use both private holdings comparison paths.');
   const createSchema=values.source==='stockscafe-create-schema';
@@ -70,7 +70,9 @@ async function main() {
           const report=await reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn});
           const preview=previewDashboardRefresh(report);
           const cashEvidence=values['holdings-cash'] ? JSON.parse(await readFile(values['holdings-cash'],'utf8')) : undefined;
-          const readiness=dashboardRefreshReadiness(report,cashEvidence);
+          const brokerCashEvidence=values['holdings-broker-cash']
+            ? JSON.parse(await readFile(values['holdings-broker-cash'],'utf8')) : undefined;
+          const readiness=dashboardRefreshReadiness(report,cashEvidence,brokerCashEvidence);
           await writeFile(values['holdings-diff'],JSON.stringify({...report,preview,readiness},null,2)+'\n',{flag:'wx',mode:0o600});
           console.log('Private holdings comparison saved.');
           return;
