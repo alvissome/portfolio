@@ -144,10 +144,11 @@ async function main() {
           console.log('Private StocksCafe pilot preview saved.');
           return;
         }
-        const result=compareLiveTradeEvidence({flexCsv:report.body,transactions,from,to});
+        const result=compareLiveTradeEvidence({flexCsv:report.body,transactions,from,to,collectMissing:true});
         console.log('Live trade reconciliation: '+JSON.stringify({
           oneToOneMatchesObserved:result.links.length>0,
           unresolvedBrokerEvidence:result.unresolved>0,
+          unmatchedFillCandidateObserved:result.missing.length>0,
           unmatchedStocksCafeEvidence:result.unlinkedDestination>0
         }));
         return;

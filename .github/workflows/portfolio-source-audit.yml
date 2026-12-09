@@ -1,12 +1,14 @@
 name: Personal portfolio source audit
 on:
+  schedule:
+    - cron: '45 10 * * *' # 18:45 Singapore
   workflow_dispatch:
     inputs:
       source:
         description: "Read-only connection to verify"
         type: choice
         default: both
-        options: [both, stockscafe, ibkr, ibkr-trades, stockscafe-trades, trade-reconcile, dashboard-holdings, dashboard-continuity]
+        options: [both, stockscafe, ibkr, ibkr-trades, stockscafe-trades, trade-reconcile, dashboard-holdings, dashboard-continuity, scheduled-dashboard]
 
 permissions:
   contents: read
@@ -20,6 +22,8 @@ jobs:
     environment: portfolio-source-audit
     timeout-minutes: 15
     runs-on: ubuntu-latest
+    env:
+      SOURCE_MODE: ${{ github.event_name == 'schedule' && 'scheduled-dashboard' || inputs.source }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,8 +34,20 @@ jobs:
       - name: Verify personal report access
         run: node .github/scripts/portfolio-sync/audit.mjs --source "$AUDIT_SOURCE"
         env:
-          AUDIT_SOURCE: ${{ inputs.source }}
-          STOCKSCAFE_MCP_READ_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'stockscafe' || inputs.source == 'stockscafe-trades' || inputs.source == 'trade-reconcile' || inputs.source == 'dashboard-holdings' || inputs.source == 'dashboard-continuity') && secrets.STOCKSCAFE_MCP_READ_TOKEN || '' }}
-          IBKR_FLEX_TOKEN: ${{ (inputs.source == 'both' || inputs.source == 'ibkr' || inputs.source == 'ibkr-trades' || inputs.source == 'trade-reconcile' || inputs.source == 'dashboard-continuity') && secrets.IBKR_FLEX_TOKEN || '' }}
-          IBKR_FLEX_QUERY_ID: ${{ (inputs.source == 'both' || inputs.source == 'ibkr' || inputs.source == 'dashboard-continuity') && secrets.IBKR_FLEX_QUERY_ID || '' }}
-          IBKR_FLEX_TRADES_QUERY_ID: ${{ (inputs.source == 'ibkr-trades' || inputs.source == 'trade-reconcile') && secrets.IBKR_FLEX_TRADES_QUERY_ID || '' }}
+          AUDIT_SOURCE: ${{ env.SOURCE_MODE == 'scheduled-dashboard' && 'dashboard-continuity' || env.SOURCE_MODE }}
+          STOCKSCAFE_MCP_READ_TOKEN: ${{ env.SOURCE_MODE != 'ibkr' && env.SOURCE_MODE != 'ibkr-trades' && secrets.STOCKSCAFE_MCP_READ_TOKEN || '' }}
+          IBKR_FLEX_TOKEN: ${{ contains(fromJSON('["both","ibkr","ibkr-trades","trade-reconcile","dashboard-continuity","scheduled-dashboard"]'), env.SOURCE_MODE) && secrets.IBKR_FLEX_TOKEN || '' }}
+          IBKR_FLEX_QUERY_ID: ${{ contains(fromJSON('["both","ibkr","dashboard-continuity","scheduled-dashboard"]'), env.SOURCE_MODE) && secrets.IBKR_FLEX_QUERY_ID || '' }}
+          IBKR_FLEX_TRADES_QUERY_ID: ${{ (env.SOURCE_MODE == 'ibkr-trades' || env.SOURCE_MODE == 'trade-reconcile') && secrets.IBKR_FLEX_TRADES_QUERY_ID || '' }}
+      - name: Check StocksCafe cash coverage
+        if: ${{ !cancelled() && env.SOURCE_MODE == 'scheduled-dashboard' }}
+        run: node .github/scripts/portfolio-sync/audit.mjs --source stockscafe
+        env:
+          STOCKSCAFE_MCP_READ_TOKEN: ${{ secrets.STOCKSCAFE_MCP_READ_TOKEN }}
+      - name: Check for an unmatched pilot fill
+        if: ${{ !cancelled() && env.SOURCE_MODE == 'scheduled-dashboard' }}
+        run: node .github/scripts/portfolio-sync/audit.mjs --source trade-reconcile
+        env:
+          STOCKSCAFE_MCP_READ_TOKEN: ${{ secrets.STOCKSCAFE_MCP_READ_TOKEN }}
+          IBKR_FLEX_TOKEN: ${{ secrets.IBKR_FLEX_TOKEN }}
+          IBKR_FLEX_TRADES_QUERY_ID: ${{ secrets.IBKR_FLEX_TRADES_QUERY_ID }}
