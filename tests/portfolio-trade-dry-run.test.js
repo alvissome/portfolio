@@ -96,7 +96,7 @@ test('broker dashboard replay uses IBKR inventory while grouping legacy labels a
   const tradeCsv=[fields,fill].map(row=>row.join(',')).join('\n');
   const labels=['Investment Main','Investment (TOS)','Investment SG','Investment HK','CPF-SRS','CPF-IS'];
   const holdingsCsv=['Portfolio,ExportCapturedSGT,Exchange,Symbol,Currency,Shares',
-    ...labels.map((label,index)=>[label,'2026-11-19','USX',index<2?'DEMO':'OTHER'+index,'USD',index<2?2:1].join(','))
+    ...labels.map((label,index)=>[label,'2026-11-19',index===0?'XUSX':'USX',index<2?'DEMO':'OTHER'+index,'USD',index<2?2:1].join(','))
   ].join('\n');
   const result=previewBrokerDashboard({snapshotCsv,tradeCsv,holdingsCsv,through:'2026-11-18'});
   const match=result.investment.find(row=>row.ticker==='DEMO');

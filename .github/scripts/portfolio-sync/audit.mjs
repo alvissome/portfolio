@@ -66,17 +66,25 @@ async function main() {
         await writeFile(values['catalog-file'],JSON.stringify(catalog,null,2)+'\n',{flag:'wx',mode:0o600});
       }
       if (values.source==='dashboard-continuity') {
-        const snapshot=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID});
-        if (snapshot.format!=='csv') throw Error('The broker dashboard check requires a Flex CSV.');
-        const {asOf}=parseFlexSnapshot(snapshot.body);
-        const capturedOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',dateStyle:'short'}).format(new Date());
-        const holdingsCsv=await readDashboardHoldingsBaseline(client,tools,labels,capturedOn);
-        const report=previewBrokerDashboard({snapshotCsv:snapshot.body,holdingsCsv,through:asOf});
-        console.log('Dashboard continuity audit: '+JSON.stringify({
-          fullHoldingsScope:true,investmentQuantitiesAgree:!report.reviewRequired,
-          retirementHoldingsObserved:report.retirement.length>0,
-          brokerNativeCashObserved:Object.keys(report.brokerNativeCash).length>0
-        }));
+        let stage='IBKR Flex snapshot';
+        try {
+          const snapshot=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID});
+          if (snapshot.format!=='csv') throw Error('The broker dashboard check requires a Flex CSV.');
+          const {asOf}=parseFlexSnapshot(snapshot.body);
+          stage='StocksCafe scoped holdings';
+          const capturedOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',dateStyle:'short'}).format(new Date());
+          const holdingsCsv=await readDashboardHoldingsBaseline(client,tools,labels,capturedOn);
+          stage='holdings and cash comparison';
+          const report=previewBrokerDashboard({snapshotCsv:snapshot.body,holdingsCsv,through:asOf});
+          console.log('Dashboard continuity audit: '+JSON.stringify({
+            fullHoldingsScope:true,investmentQuantitiesAgree:!report.reviewRequired,
+            retirementHoldingsObserved:report.retirement.length>0,
+            brokerNativeCashObserved:Object.keys(report.brokerNativeCash).length>0
+          }));
+        } catch (error) {
+          console.error('Dashboard continuity audit stopped at '+stage+'.');
+          throw error;
+        }
         return;
       }
       if (values.source==='dashboard-holdings') {

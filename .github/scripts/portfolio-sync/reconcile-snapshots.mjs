@@ -1,7 +1,7 @@
 import {parseDelimited} from '../../../assets/performance-core.js';
 
 const exchanges=new Map(Object.entries({
-  USX:'US',NASDAQ:'US',NASDAQOM:'US',NASDAQGM:'US',NASDAQCM:'US',ISLAND:'US',NYSE:'US',ARCA:'US',
+  USX:'US',XUSX:'US',NASDAQ:'US',NASDAQOM:'US',NASDAQGM:'US',NASDAQCM:'US',ISLAND:'US',NYSE:'US',ARCA:'US',
   NYSEARCA:'US',AMEX:'US',NYSEAMERICAN:'US',BATS:'US',CBOE:'US',IEX:'US',EDGEA:'US',PINK:'US',
   HKEX:'HK',SEHK:'HK',HKSE:'HK',SGX:'SG',SGXST:'SG',LSE:'UK',LSEETF:'UK'
 }));
