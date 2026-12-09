@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {connectStocksCafe,connectStocksCafePilot} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
 import {openPilotJournal} from '../.github/scripts/portfolio-sync/pilot-journal.mjs';
+import {dashboardRefreshReadiness} from '../.github/scripts/portfolio-sync/dashboard-readiness.mjs';
 import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
 import {summarizeCreateSchema} from '../.github/scripts/portfolio-sync/stockscafe-schema-check.mjs';
 import {checkPilotSideEffects,describePilotCreate,runPilotCreate} from '../.github/scripts/portfolio-sync/stockscafe-create-pilot.mjs';
@@ -207,4 +208,17 @@ test('private pilot transport submits only the approved addtocash create request
 test('an inconsistent IBKR net cash value prevents construction of a request',()=>{
   assert.throws(()=>describePilotCreate({...preview,candidate:{...preview.candidate,
     expectedBrokerCashEffect:'-300.00'}}),/IBKR net cash/);
+});
+
+test('readiness reports missing legacy Investment scope and holds account cash for separate verification',()=>{
+  const fields=Object.fromEntries(['nativeCurrency','quantity','nativeCost','nativeClose',
+    'baseCost','baseValue','baseProfitWithDividends','valuationDate'].map(key=>[key,{status:'matched'}]));
+  const portfolios=['Investment Main','Investment HK','Investment SG','CPF-IS','CPF-SRS']
+    .map(label=>({label,status:'observed',holdings:[{status:'observed',fields}],extra:[]}));
+  const draft=dashboardRefreshReadiness({portfolios});
+  assert.equal(draft.status,'preview-only');
+  assert.deepEqual(draft.accounts[0].missingScopes,['Investment (TOS)']);
+  assert.equal(draft.accounts[0].hasCompleteInventory,false);
+  assert.equal(draft.accounts[1].hasCompleteInventory,true);
+  assert.equal(draft.accounts[1].cash,'not-compared');
 });
