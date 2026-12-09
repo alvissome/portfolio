@@ -73,8 +73,9 @@ async function main() {
       process.exitCode=1;
       return;
     }
+    const days=isTrades && values.from===undefined && values.to===undefined ? 45 : undefined;
     const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId,
-      from:values.from,to:values.to});
+      from:values.from,to:values.to,days});
     console.log(`IBKR Flex: downloaded a ${report.format.toUpperCase()} report.`);
     if (isTrades) {
       if (report.format!=='csv') throw Error('Trades audit requires Flex CSV.');
