@@ -1,6 +1,7 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from './dashboard-audit.mjs';
+import {describePilotCreate} from './stockscafe-create-pilot.mjs';
 import {previewPilotTrade} from './pilot-preview.mjs';
 import {retrieveFlex} from './flex.mjs';
 import {inspectStocksCafeTransactions,readStocksCafePilotTrades} from './stockscafe-transactions.mjs';
@@ -86,7 +87,8 @@ async function main() {
         const transactions=await readStocksCafePilotTrades(client,tools,labels,{from,to});
         if (privatePreview) {
           const preview=previewPilotTrade({ledger,flexCsv:report.body,transactions,to});
-          await writeFile(values['preview-file'],JSON.stringify(preview,null,2)+'\n',{flag:'wx',mode:0o600});
+          const report=preview.candidate ? {...preview, proposedStocksCafeCreate:describePilotCreate(preview)} : preview;
+          await writeFile(values['preview-file'],JSON.stringify(report,null,2)+'\n',{flag:'wx',mode:0o600});
           console.log('Private StocksCafe pilot preview saved.');
           return;
         }

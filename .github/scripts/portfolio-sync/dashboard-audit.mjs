@@ -141,11 +141,20 @@ export async function reconcileDashboardHoldings(client,tools,labelsResult,csv,{
 }
 
 export function previewDashboardRefresh(report) {
-  const rows=[];
+  const rows=[], scopeIssues=[];
   for (const portfolio of report.portfolios) {
-    if (portfolio.status!=='observed') continue;
+    if (portfolio.status!=='observed') {
+      scopeIssues.push({portfolio:portfolio.label,status:portfolio.status});
+      continue;
+    }
+    for (const listing of portfolio.extra??[]) {
+      scopeIssues.push({portfolio:portfolio.label,listing,status:'missing-from-export'});
+    }
     for (const holding of portfolio.holdings) {
-      if (holding.status!=='observed') continue;
+      if (holding.status!=='observed') {
+        scopeIssues.push({portfolio:portfolio.label,listing:holding.listing,status:holding.status});
+        continue;
+      }
       const inventory={};
       for (const field of ['nativeCurrency','quantity','nativeCost','nativeClose']) {
         const item=holding.fields[field];
@@ -160,5 +169,6 @@ export function previewDashboardRefresh(report) {
         review:Object.entries(holding.fields).filter(([,item])=>item.status!=='matched').map(([field])=>field)});
     }
   }
-  return {capturedOn:report.capturedOn,status:'preview-only',rows};
+  return {capturedOn:report.capturedOn,status:'preview-only',rows,scopeIssues,
+    requiresReview:scopeIssues.length>0||rows.some(row=>row.review.length>0)};
 }
