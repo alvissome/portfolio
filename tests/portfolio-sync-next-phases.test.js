@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {auditDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
+import {auditDashboardHoldings,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
+import {summarizeCreateSchema} from '../.github/scripts/portfolio-sync/stockscafe-schema-check.mjs';
 import {describePilotCreate,runPilotCreate} from '../.github/scripts/portfolio-sync/stockscafe-create-pilot.mjs';
 
 const preview={
@@ -69,4 +70,40 @@ test('dashboard field audit reports only scoped coverage and preserves missing f
   assert.equal(result.fields.baseCost,0);
   assert.equal(result.fields.valuationDate,0);
   assert.doesNotMatch(JSON.stringify(result),/SECRET|USD|414|Demo/);
+});
+
+test('same-date comparison keeps export-only costs and flags an MCP quantity difference',async()=>{
+  const day='2026-12-09';
+  const holdings=[
+    {labelName:'Investment Main',labelId:1},{labelName:'Investment HK',labelId:2},
+    {labelName:'Investment SG',labelId:3},{labelName:'| CPF-IS',labelId:4},{labelName:'| CPF-SRS',labelId:5}
+  ];
+  const labels={structuredContent:{labels:holdings}};
+  const tools=new Map([['get_holdings',{inputSchema:{properties:{portfolio:{type:'integer'}}}}]]);
+  const client={read:async(_name,args)=>({structuredContent:{holdings:[{
+    labelIds:[args.portfolio],symbol:'DEMO',exchange:'USX',currency:'USD',
+    shares:args.portfolio===1?4:3,averagePrice:10,close:12
+  }]}})};
+  const header='Portfolio,ExportCapturedSGT,Exchange,Symbol,Currency,Shares,AveragePrice,Close,CostInBaseCurrency,ValueInBaseCurrency,ProfitAndLossPlusDividendInBaseCurrency,DividendPercent,ValuationTimestamp';
+  const csv=[header,...holdings.map(row=>[row.labelName.replace(/^\|\s*/,''),day,
+    'USX','DEMO','USD',3,10,12,39,48,9,'',''].join(','))].join('\n');
+  const result=await reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn:day});
+  assert.equal(result.portfolios.length,5);
+  const fields=result.portfolios[0].holdings[0].fields;
+  assert.deepEqual(fields.quantity,{export:'3',mcp:'4',status:'different'});
+  assert.deepEqual(fields.baseCost,{export:'39',mcp:null,status:'mcp-unverified'});
+  assert.deepEqual(fields.valuationDate,{export:null,mcp:null,status:'export-unverified'});
+  await assert.rejects(reconcileDashboardHoldings(client,tools,labels,csv,{capturedOn:'2026-12-10'}),/different date/);
+});
+
+test('create schema audit reports only recognized create inputs and suppresses provider payload values',()=>{
+  const inputSchema={properties:{symbol:{type:'string',default:'private-value'},
+    addToCashTransactions:{type:'boolean'},'private-input':{type:'string'}},required:['symbol','private-input']};
+  const result=summarizeCreateSchema([{name:'add_transaction',inputSchema},{name:'delete_transaction',inputSchema}]);
+  assert.equal(result.length,1);
+  assert.equal(result[0].name,'add_transaction');
+  assert.deepEqual(result[0].inputs,[{field:'symbol',required:true,type:'string'},
+    {field:'addtocashtransactions',required:false,type:'boolean'}]);
+  assert.equal(result[0].otherRequired,1);
+  assert.doesNotMatch(JSON.stringify(result),/private|delete/);
 });

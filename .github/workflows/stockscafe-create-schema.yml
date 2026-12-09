@@ -1,0 +1,28 @@
+name: Personal StocksCafe create schema audit
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: personal-stockscafe-create-schema
+  cancel-in-progress: false
+
+jobs:
+  schema:
+    if: github.repository == 'alvissome/portfolio' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: stockscafe-create-schema
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Inspect the advertised schema
+        run: node .github/scripts/portfolio-sync/stockscafe-schema-check.mjs
+        env:
+          STOCKSCAFE_SCHEMA_AUDIT: '1'
+          STOCKSCAFE_MCP_PILOT_TOKEN: ${{ secrets.STOCKSCAFE_MCP_PILOT_TOKEN }}
