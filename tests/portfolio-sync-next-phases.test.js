@@ -3,6 +3,7 @@ import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {connectStocksCafe,connectStocksCafePilot} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
 import {openPilotJournal} from '../.github/scripts/portfolio-sync/pilot-journal.mjs';
 import {auditDashboardHoldings,previewDashboardRefresh,reconcileDashboardHoldings} from '../.github/scripts/portfolio-sync/dashboard-audit.mjs';
 import {summarizeCreateSchema} from '../.github/scripts/portfolio-sync/stockscafe-schema-check.mjs';
@@ -34,14 +35,16 @@ test('simulated create verifies the approved payload and allows only one call pe
   let writes=0;
   const adapter={
     preflight:async()=>({status:'ready'}),
-    create:async payload=>{
-      assert.equal(payload.symbol,'DEMO');
+    create:async (request,payload)=>{
+      assert.equal(request.symbol,'DEMO');
+      assert.equal(request.addtocash,true);
+      assert.equal(request.fees,1.09);
       assert.equal(payload.expectedBrokerCashEffect,'-301.09');
       writes++;
     },
     verify:async()=>({transactionId:'demo-id',holdingsMatched:true,cashMatched:true})
   };
-  await assert.rejects(runPilotCreate({preview:{...preview,candidate:{...preview.candidate,shares:'3'}},
+  await assert.rejects(runPilotCreate({preview:{...preview,candidate:{...preview.candidate,shares:'3',expectedBrokerCashEffect:'-451.09'}},
     approvedDigest:approval,journal,adapter}),/Approval does not match/);
   assert.equal(journal.entries.size,0);
   const outcomes=await Promise.all([1,2].map(()=>runPilotCreate({preview,approvedDigest:approval,journal,adapter})));
@@ -97,7 +100,9 @@ test('same-date comparison keeps export-only costs and flags an MCP quantity dif
   assert.deepEqual(fields.quantity,{export:'3',mcp:'4',status:'different'});
   assert.deepEqual(fields.baseCost,{export:'39',mcp:null,status:'mcp-unverified'});
   assert.deepEqual(fields.valuationDate,{export:null,mcp:null,status:'export-unverified'});
-  const first=previewDashboardRefresh(result).rows[0];
+  const draft=previewDashboardRefresh(result);
+  assert.equal(draft.requiresReview,true);
+  const first=draft.rows[0];
   assert.equal(first.inventory.quantity,undefined);
   assert.equal(first.inventory.nativeClose,'12');
   assert.equal(first.exportEvidence.baseCost,'39');
@@ -155,4 +160,51 @@ test('pilot readback requires both the position change and the broker cash movem
     {holdingsMatched:true,cashMatched:false});
   assert.deepEqual(checkPilotSideEffects(payload,before,{...before,shares:'3',cash:'198.91',currency:'SGD'}),
     {holdingsMatched:false,cashMatched:false});
+});
+
+test('private pilot transport submits only the approved addtocash create request to its simulated provider',async()=>{
+  const writes=[];
+  const {request}=describePilotCreate(preview);
+  const properties=Object.fromEntries(Object.entries(request).map(([key,v])=>[key,{type:typeof v}]));
+  properties.action.enum=['BUY','SELL','FEES'];
+  const fetcher=async (_url,options)=>{
+    if (options.method==='DELETE') return new Response(null,{status:204});
+    const body=JSON.parse(options.body);
+    const reply=result=>Response.json({jsonrpc:'2.0',id:body.id,result});
+    if (body.method==='initialize') return reply({protocolVersion:'2025-03-26',capabilities:{tools:{}}});
+    if (body.method==='notifications/initialized') return new Response(null,{status:202});
+    if (body.method==='tools/list') return reply({tools:[{name:'add_transaction',
+      inputSchema:{properties,required:['portfolio','action','date']}}]});
+    if (body.params.name==='list_portfolio_labels') {
+      return reply({structuredContent:{labels:[{labelName:'Investment Main',labelId:12}]}});
+    }
+    writes.push(body.params);
+    return reply({structuredContent:{transactionId:123}});
+  };
+  const readClient=await connectStocksCafe({token:'sc_mcp_demo',fetcher});
+  await assert.rejects(readClient.read('add_transaction',request),/read-only/);
+  await readClient.close();
+  const existingActions=process.env.GITHUB_ACTIONS;
+  delete process.env.GITHUB_ACTIONS;
+  let pilotClient;
+  try {
+    pilotClient=await connectStocksCafePilot({token:'sc_mcp_demo',fetcher});
+  } finally {
+    if (existingActions!==undefined) process.env.GITHUB_ACTIONS=existingActions;
+  }
+  const state={portfolio:'Investment Main',symbol:'DEMO',exchange:'USX',currency:'USD',shares:'1',cash:'1000'};
+  const journal=journalFixture();
+  const call={preview,approvedDigest:approval,journal,
+    preflight:async()=>({...state,status:'ready'}),
+    verify:async (payload,before)=>({transactionId:'123',
+      ...checkPilotSideEffects(payload,before,{...state,shares:'3',cash:'698.91'})})};
+  assert.equal((await pilotClient.runCreate(call)).status,'verified');
+  assert.equal((await pilotClient.runCreate(call)).status,'already-claimed');
+  assert.deepEqual(writes,[{name:'add_transaction',arguments:request}]);
+  await pilotClient.close();
+});
+
+test('an inconsistent IBKR net cash value prevents construction of a request',()=>{
+  assert.throws(()=>describePilotCreate({...preview,candidate:{...preview.candidate,
+    expectedBrokerCashEffect:'-300.00'}}),/IBKR net cash/);
 });

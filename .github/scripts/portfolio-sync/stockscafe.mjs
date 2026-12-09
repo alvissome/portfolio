@@ -1,3 +1,5 @@
+import {portfolioLabels,schemaAllows} from './coverage.mjs';
+import {runPilotCreate} from './stockscafe-create-pilot.mjs';
 const endpoint = 'https://mcp.stocks.cafe/mcp';
 const protocol = '2025-03-26';
 
@@ -6,7 +8,16 @@ export const readTools = Object.freeze([
   'get_transactions','list_custom_assets','get_custom_asset_prices','get_custom_asset_dividends','get_access_info'
 ]);
 
-export async function connectStocksCafe({token, fetcher=fetch}) {
+export async function connectStocksCafe(options) {
+  return openStocksCafeSession(options);
+}
+
+export async function connectStocksCafePilot(options) {
+  if (process.env.GITHUB_ACTIONS) throw Error('StocksCafe create pilot requires a private runtime.');
+  return openStocksCafeSession(options,true);
+}
+
+async function openStocksCafeSession({token, fetcher=fetch},pilot=false) {
   if (typeof token !== 'string' || !/^sc_mcp_[A-Za-z0-9_-]+$/.test(token)) {
     throw Error('Set STOCKSCAFE_MCP_READ_TOKEN securely.');
   }
@@ -51,7 +62,7 @@ export async function connectStocksCafe({token, fetcher=fetch}) {
   }
   version = initialized.protocolVersion;
   await send('notifications/initialized');
-  return {
+  const client={
     async listTools() {
       const tools=[], seen=new Set(), cursors=new Set();
       let cursor;
@@ -85,6 +96,31 @@ export async function connectStocksCafe({token, fetcher=fetch}) {
       } catch {
         // Session cleanup is best-effort and holds no financial state.
       }
+    }
+  };
+  if (!pilot) return client;
+  return {
+    ...client,
+    async runCreate({preview,approvedDigest,journal,preflight,verify}) {
+      const labels=portfolioLabels(await client.read('list_portfolio_labels'));
+      if (labels.length!==1 || labels[0].label!=='Investment Main') {
+        throw Error('The create token must be restricted to Investment Main.');
+      }
+      const tool=(await client.listTools()).find(item=>item.name==='add_transaction');
+      const schema=tool?.inputSchema;
+      if (!schema || typeof preflight!=='function' || typeof verify!=='function') {
+        throw Error('The create schema and readback checks are required.');
+      }
+      return runPilotCreate({preview,approvedDigest,journal,adapter:{
+        preflight,verify,
+        async create(request) {
+          if (!(schema.required??[]).every(key=>Object.hasOwn(request,key)) ||
+              !Object.entries(request).every(([key,value])=>schemaAllows(schema.properties?.[key],value,schema))) {
+            throw Error('StocksCafe schema no longer matches the approved request.');
+          }
+          await send('tools/call',{name:'add_transaction',arguments:request});
+        }
+      }});
     }
   };
 }

@@ -86,7 +86,7 @@ The pilot compares NYSE and Nasdaq USD stock executions with StocksCafe USX in t
 
 ## Preview the first MCP test
 
-Use verified mappings and read-only credentials in a private runtime. The output contains trade details and is created with owner-only permissions. The public audit workflow cannot use this mode.
+Use verified mappings and read-only credentials in a private runtime. The output contains trade details and is created with owner-only permissions. The public audit workflow cannot use this mode. For a new candidate, the private preview includes the exact proposed StocksCafe request, with `addtocash: true`, the combined IBKR commission and tax, and an execution marker in notes.
 
 ```sh
 node .github/scripts/portfolio-sync/audit.mjs --source trade-reconcile \
@@ -108,6 +108,8 @@ Pass the combined holdings preview CSV from the five StocksCafe TSV exports to `
 The separate **Personal StocksCafe create schema audit** is manual. Its `stockscafe-create-schema` GitHub environment must be restricted to main. Provide a temporary Investment Main-only grant as `STOCKSCAFE_MCP_PILOT_TOKEN` in that environment. The audit confirms scope, lists tool schemas and prints allowlisted names, resolved union types, required flags and boolean cash defaults where advertised. It never calls a transaction tool. Revoke the temporary token after schema inspection if it is not needed for the first separately approved live write.
 
 For the one-fill pilot, use the owner-only journal on persistent storage. Exclusive claims are synced before a create attempt. Pending or verified claims both block another attempt for the same execution. The pilot verification compares current and previous position quantities and the same-currency cash movement against the approved IBKR fill. The dashboard holdings comparison includes a preview with verified inventory fields and separately labelled export evidence. It makes no dashboard writes and never substitutes export-only SGD fields into MCP data.
+
+The create-only MCP connection is separate from the read client and is unavailable to GitHub Actions. It checks the advertised schema and single-portfolio grant on each invocation. All tests use a simulated provider. A private live runner must supply readback for the existing transaction marker, native-currency cash and holdings before the first approved write. The exact request is bound to approval. Cash and holdings still require live verification before committing anything to the dashboard.
 
 ## Integration gates and recovery
 
