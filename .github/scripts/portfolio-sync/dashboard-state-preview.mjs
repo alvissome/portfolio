@@ -26,7 +26,7 @@ function keepProperties(value,...keys) {
   return Object.fromEntries(Object.entries(value).filter(([key])=>!keys.includes(key)));
 }
 
-export function previewDashboardState({backupText,source,cashEvidence,brokerCashEvidence}) {
+export function previewDashboardState({backupText,source,cashEvidence,brokerCashEvidence,nativeCash}) {
   const backup=readDashboardBackup(backupText);
   if (backup.kind!=='dashboard' || backup.state.accountImportVersion!==1 || source.status!=='preview-only') {
     throw Error('Use an account-scoped dashboard backup and a read-only broker preview.');
@@ -65,7 +65,7 @@ export function previewDashboardState({backupText,source,cashEvidence,brokerCash
   for (const [key,{row,account}] of planned) {
     if (!seen.has(key)) review.push({ticker:row.ticker,accountType:ACCOUNT_TYPES[account],reason:'holding-not-active-in-dashboard'});
   }
-  const cash=dashCash(source,cashEvidence,brokerCashEvidence);
+  const cash=dashCash(source,cashEvidence,brokerCashEvidence,nativeCash);
   for (const proposed of cash) {
     if (proposed.status!=='candidate') continue;
     proposed.previousSgd=before.cash[proposed.field]??null;
@@ -89,9 +89,17 @@ export function previewDashboardState({backupText,source,cashEvidence,brokerCash
     quantities:{changes,review},cash};
 }
 
-function dashCash(source,cashEvidence,brokerCashEvidence) {
+function dashCash(source,cashEvidence,brokerCashEvidence,nativeCash) {
+  const staleBridge=brokerCashEvidence && brokerCashEvidence.through!==source.brokerThrough;
   const readiness=dashboardRefreshReadiness({portfolios:[],capturedOn:source.stocksCafeCapturedOn},
-    cashEvidence,brokerCashEvidence);
-  return readiness.accounts.map((row,index)=>({field:cashFields[index],account:row.account,
-    ...row.cashPreview}));
+    cashEvidence,staleBridge ? undefined : brokerCashEvidence);
+  return readiness.accounts.map((row,index)=>{
+    const entry={field:cashFields[index],account:row.account};
+    if (index===0 && staleBridge) return {...entry,status:'held-for-review',reason:'broker-cash-cutoff-mismatch'};
+    if (index===0 && nativeCash && (nativeCash.brokerThrough!==source.brokerThrough ||
+        !nativeCash.reportDatesAgree || nativeCash.status!=='matched')) {
+      return {...entry,status:'held-for-review',reason:'native-cash-needs-same-cutoff-match'};
+    }
+    return {...entry,...row.cashPreview};
+  });
 }

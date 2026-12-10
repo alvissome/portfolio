@@ -1,7 +1,7 @@
 name: Personal portfolio source audit
 on:
   schedule:
-    - cron: '0 22 * * *' # 06:00 Singapore the following day
+    - cron: '10 22 * * *' # 06:10 Singapore the following day
   workflow_dispatch:
     inputs:
       source:
