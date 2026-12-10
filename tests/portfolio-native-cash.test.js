@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {reconcileNativeCash} from '../.github/scripts/portfolio-sync/native-cash.mjs';
+import {compareCapturedNativeCash,reconcileNativeCash} from '../.github/scripts/portfolio-sync/native-cash.mjs';
 
 const date='2026-12-08';
 const names=['Investment Main','Investment HK','Investment SG','Investment (TOS)','CPF-IS','CPF-SRS'];
@@ -34,4 +34,19 @@ test('cash totals in base currency and unscoped or ambiguous evidence cannot cer
   ]) {
     assert.deepEqual((await run({1:override})).result,{status:'unverified',reportDatesAgree:false,nativeScopesObserved:3});
   }
+});
+
+test('private cash view compares native amounts and requires evidence for zero and statement date',()=>{
+  const capture={capturedOn:'2026-12-10',labels:names.slice(0,4).map((label,index)=>({
+    label,nativeCashView:[{USD:'8000.25',HKD:'300.00'},{HKD:'5000.00'},{SGD:'3000.10'},{}][index],
+    ...(index===3&&{cashViewSgd:'0.00'})
+  }))};
+  assert.equal(compareCapturedNativeCash(capture,broker,date).status,'amounts-agree-date-unverified');
+  capture.asOf=date;
+  assert.equal(compareCapturedNativeCash(capture,broker,date).status,'matched');
+  const report=compareCapturedNativeCash(capture,{...broker,USD:'8000.26'},date);
+  assert.equal(report.status,'different');
+  assert.deepEqual(report.rows.at(-1),{currency:'USD',ibkr:'8000.26',stocksCafe:'8000.25',difference:'-0.01'});
+  delete capture.labels[3].cashViewSgd;
+  assert.throws(()=>compareCapturedNativeCash(capture,broker,date),/explicit zero/);
 });
