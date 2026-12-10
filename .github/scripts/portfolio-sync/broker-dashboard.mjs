@@ -6,6 +6,17 @@ import {parseFlexTrades,validDate} from './trade-dry-run.mjs';
 const investment=new Set(dashboardSourceLabels.filter(label=>label.startsWith('Investment ')));
 const positionTypes=new Set(['STK','ETF','FUND']);
 
+export function brokerCashByCurrency(rows) {
+  const totals=new Map(), seen=new Set();
+  for (const {account,currency,balance} of rows) {
+    const key=JSON.stringify([account,currency]);
+    if (seen.has(key)) throw Error('Ambiguous broker cash breakout.');
+    seen.add(key);
+    totals.set(currency,(totals.get(currency)??0)+balance);
+  }
+  return totals;
+}
+
 export function previewBrokerDashboard({snapshotCsv,tradeCsv,holdingsCsv,through}) {
   const source=parseFlexSnapshot(snapshotCsv);
   if (source.issues.length || !source.asOf || !validDate(through) || through<source.asOf ||
@@ -26,13 +37,7 @@ export function previewBrokerDashboard({snapshotCsv,tradeCsv,holdingsCsv,through
     positions.add(identity);
     broker.set(row.key,{...row,qty:(previous?.qty??0)+row.qty});
   }
-  const currencies=new Map(), cashRows=new Set();
-  for (const row of source.cash) {
-    const key=JSON.stringify([row.account,row.currency]);
-    if (cashRows.has(key)) throw Error('Ambiguous broker cash breakout.');
-    cashRows.add(key);
-    currencies.set(row.currency,(currencies.get(row.currency)??0)+row.balance);
-  }
+  const currencies=brokerCashByCurrency(source.cash);
   const appliedIds=new Set();
   if (tradeCsv) {
     for (const trade of parseFlexTrades(tradeCsv)) {

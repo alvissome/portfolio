@@ -24,7 +24,7 @@ export function moneyCents(raw) {
   }
 }
 
-function formatCents(cents) {
+export function formatCents(cents) {
   const sign=cents<0n?'-':'';
   const digits=(cents<0n?-cents:cents).toString().padStart(3,'0');
   return sign+digits.slice(0,-2)+'.'+digits.slice(-2);
