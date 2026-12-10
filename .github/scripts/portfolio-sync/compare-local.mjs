@@ -51,7 +51,7 @@ async function main() {
         values['account-cash'] ? readFile(values['account-cash'],'utf8').then(JSON.parse) : undefined,
         values['broker-cash-evidence'] ? readFile(values['broker-cash-evidence'],'utf8').then(JSON.parse) : undefined
       ]);
-      report=previewDashboardState({backupText,source:report,cashEvidence,brokerCashEvidence});
+      report=previewDashboardState({backupText,source:report,cashEvidence,brokerCashEvidence,nativeCash});
     }
     if (nativeCash) report.nativeCash=nativeCash;
   } else if (tradeMode) {

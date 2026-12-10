@@ -33,4 +33,11 @@ test('rehearses account-specific share and cash changes while preserving plannin
   assert.equal(report.performanceHistoryPreserved,true);
   assert.equal(state.holdings[0].shares,2);
   assert.equal(state.cash.brokers,150);
+  const stale=previewDashboardState({backupText,source:{...source,brokerThrough:day},cashEvidence,brokerCashEvidence});
+  assert.equal(stale.cash[0].reason,'broker-cash-cutoff-mismatch');
+  assert.equal(stale.cash[1].status,'candidate');
+  const undated=previewDashboardState({backupText,source,cashEvidence,brokerCashEvidence,
+    nativeCash:{brokerThrough:source.brokerThrough,reportDatesAgree:false,status:'amounts-agree-date-unverified'}});
+  assert.equal(undated.cash[0].reason,'native-cash-needs-same-cutoff-match');
+  assert.equal(undated.cash[0].differenceSgd,undefined);
 });
