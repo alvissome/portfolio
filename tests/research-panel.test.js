@@ -441,3 +441,19 @@ test('research controls retain level selection and keep source configuration in 
  assert.ok(content(left).includes('Displayed levels'));assert.ok(!content(left).includes('Sync AK sheets'));assert.ok(!content(left).includes('AK sheet settings'));
  assert.ok(!content(right).includes('Edit sheet links'));assert.ok(!content(right).includes('Manual reference entry'));assert.ok(content(right).includes('Refresh status'));assert.ok(!content(left).includes('Last sheet check'));assert.ok(!content(right).includes('Last sheet check'));
 });
+
+test('AK Holdings shows immediate and persistent feedback for independent recalculations', async () => {
+  const runtime = host();
+  let resolve;
+  const request=new Promise(done=>{resolve=done;});
+  const props={holdings:[holding],watchlist:[],research:{request:()=>request}};
+  let tree=runtime.render(runtime.components.ResearchPanel,props);
+  const submit=nodes(tree,'button').find(button=>content(button)==='Calculate').props.onClick();
+  tree=runtime.render(runtime.components.ResearchPanel,props);
+  assert.ok(content(tree).includes('Submitting calculation request'));
+  resolve({requestId:'request-example'});
+  await submit;
+  tree=runtime.render(runtime.components.ResearchPanel,props);
+  assert.ok(content(tree).includes('Calculation queued'));
+  assert.equal(nodes(tree,'select').find(select=>select.props['aria-label']==='Displayed level source').props.value,'ak');
+});
