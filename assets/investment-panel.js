@@ -154,6 +154,8 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
   }
   const brokerReview = () => (config.brokerSync?.review || [])
     .filter(row=>!row.fill || !brokerFillAlreadyRecorded(config,row.fill));
+  const brokerCashAlreadyIncluded = fill => !!config.brokerSync?.cashThrough
+    && fill.date<config.brokerSync.cashThrough && config.brokerSync.cashBasis===cashImportBasis(state);
   function renderBrokerFills(open){
     const available=(brokerFills||[]).map((fill,index)=>({fill,index,stages:brokerStageChoices(config,fill)}))
       .filter(row=>row.stages.length);
@@ -165,7 +167,8 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
         <p><strong>${esc(fill.symbol)} · ${esc(fill.date)}</strong> · ${esc(fill.quantity)} shares at ${esc(money(fill.price,fill.currency))} · broker cash debit ${esc(money(fill.debit,fill.currency))}</p>
         <label>Stage<select name="stageId" required><option value="">Choose stage</option>${stages.map(stage=>`<option value="${esc(stage.id)}" ${stage.key===planned?'selected':''}>${esc(stage.key.toUpperCase())}</option>`).join('')}</select></label>
         <label>SGD per ${esc(fill.currency)}<input name="fx" type="number" min="0.000001" step="any" value="${esc(fill.fxRateToBase??'')}" required></label>
-        <label>Is the debit already in your dashboard cash?<select name="cash" required><option value="">Choose cash treatment</option><option value="included">Already included</option><option value="outstanding">Still to deduct for planning</option></select></label>
+        ${brokerCashAlreadyIncluded(fill)?`<p>Included in verified portfolio cash through ${esc(config.brokerSync.cashThrough)} · S$0 additional deduction</p>`
+          :'<label>Cash reconciliation<select name="cash" required><option value="">Choose cash treatment</option><option value="included">Already reflected in dashboard cash — deduct nothing</option><option value="outstanding">Missing from dashboard cash — reserve for planning</option></select></label><p class="ic-meta">The broker debit is known. The dashboard cash cutoff still needs confirmation.</p>'}
         <label><input type="checkbox" name="completed"> This completes the stage</label>
         ${pending?'<label><input type="checkbox" name="finalOrder"> This is the final execution of the recorded order</label>':''}
         <button>Preview fill</button>
@@ -400,7 +403,7 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
       const index=Number(form.dataset.previewBrokerFill);
       const fill=form.hasAttribute('data-scheduled-broker-fill')?brokerReview()[index]?.fill:brokerFills?.[index];
       if(!fill)throw Error('The broker report changed. Review the current execution list.');
-      const options={stageId:fd.get('stageId'),fx:fd.get('fx'),included:fd.get('cash')==='included',
+      const options={stageId:fd.get('stageId'),fx:fd.get('fx'),included:brokerCashAlreadyIncluded(fill)||fd.get('cash')==='included',
         completed:fd.get('completed')==='on',finalOrder:fd.get('finalOrder')==='on',
         now:new Date().toISOString(),today:today(),cashId:crypto.randomUUID()};
       const result=previewBrokerStageFill(config,state,fill,options);

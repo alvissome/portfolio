@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {brokerFillAlreadyRecorded, brokerStageChoices, previewBrokerStageFill, readBrokerFills} from '../../../assets/cc-broker-fills.js';
 import {parseFlexTrades, validDate} from '../../../assets/ibkr-flex-trades.js';
 import {sourceSignature} from '../../../assets/performance-core.js';
+import {cashImportBasis} from '../../../assets/cc-cash-allowance.js';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const references = config => Object.values(config.decisions || {}).filter(order => order.brokerOrderRef);
@@ -23,6 +24,40 @@ function reviewFill(fill) {
   return {account, executionId, symbol, currency, date, quantity, price, fees, debit, fxRateToBase:fxRateToBase || ''};
 }
 
+// IBKR can report separate executions for one order that was saved as one
+// manual stage fill. Suppress it only if the evidence maps both ways uniquely.
+function recordedSplitOrders(config, rawTrades, acceptedTrades) {
+  const scope = trade => hash([trade.account,trade.brokerOrderId]);
+  const identity = trade => hash([trade.account,trade.executionId]);
+  const orders = new Map();
+  for (const row of rawTrades) {
+    if (!row.brokerOrderId || row.brokerOrderId==='0' || row.detail!=='EXECUTION') continue;
+    const key = scope(row);
+    const rows = orders.get(key) || [];
+    rows.push(row);
+    orders.set(key,rows);
+  }
+  const accepted = new Map(acceptedTrades.map(fill=>[identity(fill),fill]));
+  const manual = Object.values(config.plans || {}).flatMap(plan=>
+    [...(plan.stages || []),...(plan.archivedStages || [])].flatMap(stage=>
+      (stage.fills || []).filter(fill=>!fill.brokerReference).map(fill=>({fill,symbol:plan.symbol}))));
+  const matches = [];
+  for (const rows of orders.values()) {
+    if (rows.length<2) continue;
+    const fills = rows.map(trade=>accepted.get(identity(trade)));
+    const [first] = fills;
+    if (!first || fills.some(fill=>!fill || fill.symbol!==first.symbol || fill.currency!==first.currency || fill.date!==first.date)) continue;
+    const total = fills.reduce((sum,fill)=>sum+fill.quantity,0);
+    const average = fills.reduce((sum,fill)=>sum+fill.price*fill.quantity,0)/total;
+    const matchesForOrder = manual.filter(row=>row.symbol===first.symbol && row.fill.currency===first.currency
+      && Number(row.fill.quantity)===total && Math.abs(Number(row.fill.price)-average)<0.005
+      && Math.abs(Date.parse(row.fill.date)-Date.parse(first.date))<=86400000);
+    matches.push({fills,manual:matchesForOrder});
+  }
+  return new Set(matches.flatMap(match=>match.manual.length===1
+    && matches.filter(other=>other.manual.includes(match.manual[0])).length===1 ? match.fills.map(identity) : []));
+}
+
 export function planScheduledStageSync({csv, history, data, from, through, now}) {
   if (!validDate(from) || !validDate(through) || through<from) throw Error('Invalid stage sync window.');
   const initial = strategyOf(history);
@@ -37,6 +72,7 @@ export function planScheduledStageSync({csv, history, data, from, through, now})
   }
   const acceptedTrades = readBrokerFills(csv);
   const acceptedKeys = new Set(acceptedTrades.map(fill=>hash([fill.account,fill.executionId])));
+  const recordedSplits = recordedSplitOrders(initial,rawTrades,acceptedTrades);
   const cashThrough = confirmedBrokerCashThrough(history, data);
   const state = {cash:data.cashPositions || {}, cashImportInfo:data.settings?.cashImportInfo || data.cashImportInfo,
     lastImportDate:data.settings?.lastImportDate || data.lastImportDate};
@@ -56,7 +92,7 @@ export function planScheduledStageSync({csv, history, data, from, through, now})
   for (const fill of acceptedTrades) {
     if (fill.date < from || fill.date > through) continue;
     const id = hash([fill.account,fill.executionId]);
-    if (brokerFillAlreadyRecorded(config,fill)) { review.delete(id); continue; }
+    if (recordedSplits.has(id) || brokerFillAlreadyRecorded(config,fill)) { review.delete(id); continue; }
     const plan = config.plans?.[fill.symbol];
     const orders = fill.orderReference ? planOrders.filter(order=>order.brokerOrderRef===fill.orderReference) : [];
     if (!orders.length && !(plan?.stages || []).some(stage=>!stage.completed&&!stage.skipped)) continue;
@@ -83,5 +119,5 @@ export function planScheduledStageSync({csv, history, data, from, through, now})
       actionable:choices.length>0 && reason!=='partial-or-split'});
   }
   const ranked = [...review.values()].sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
-  return {...config,brokerSync:{checkedAt:now,through,review:ranked.slice(0,40),omitted:Math.max(0,ranked.length-40)}};
+  return {...config,brokerSync:{checkedAt:now,through,cashThrough,cashBasis:cashThrough?cashImportBasis(state):null,review:ranked.slice(0,40),omitted:Math.max(0,ranked.length-40)}};
 }

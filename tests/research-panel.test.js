@@ -76,11 +76,17 @@ test('existing tracking preserves the actual row, including notes and alert choi
 
 test('research view deduplicates account positions and never exposes manual levels as generated output', () => {
   const runtime = host();
-  const tree = runtime.render(runtime.components.ResearchPanel, {
+  const props = {
     holdings: [holding, {...holding, accountType: 'Retirement - SRS'}, {ticker: 'EXITED', exited: true}],
     watchlist: [{symbol: 'EXAMPLE', iv: '98765', s1: '87654', notes: 'Manual plan'}],
     getHoldingMetrics: () => ({avgPrice: 10, bValue: 30, close: 15}),
-  });
+  };
+  const initial = runtime.render(runtime.components.ResearchPanel, props);
+  const source = nodes(initial, 'select').find(select=>select.props['aria-label']==='Displayed level source');
+  assert.equal(source.props.value, 'ak');
+  assert.equal((content(initial).match(/Reference not loaded/g) || []).length, 2);
+  source.props.onChange({target:{value:'independent'}});
+  const tree = runtime.render(runtime.components.ResearchPanel, props);
   assert.equal(nodes(tree, 'tbody')[0].children.length, 1);
   const text = content(tree);
   assert.ok(!text.includes('S$30.00'));assert.ok(!text.includes('BValue'));assert.ok(!text.includes('Category'));
