@@ -62,7 +62,7 @@ test('removing an ordered ticker does not release its cash; explicit cancellatio
 test('a filled order updates actual spend atomically, closes reservation, and invalidates funding',()=>{
  const s=state();let c=config(s);const row=model(s,c).rows[0];c=action(c,row,'ordered',{amount:1000});
  const id=Object.keys(c.decisions)[0];c=settleOrder(c,id,{kind:'filled',spent:950,completed:true,date:today,now:iso,today});
- assert.equal(reservedCash(c),0);assert.equal(c.funding.confirmed,false);
+ assert.equal(reservedCash(c),0);assert.equal(c.cashTrackingVersion,0);
  const stage=c.plans.AAA.stages.find(s=>s.id===row.result.stage.id);assert.equal(stage.spent,950);assert.equal(stage.completed,true);
  assert.equal(model(s,c).rows[0].result.amount,null);
  assert.throws(()=>settleOrder(c,id,{kind:'filled',spent:950,date:today,now:iso,today}),/already/);
@@ -118,9 +118,8 @@ test('compact cards combine weights, omit repeated base and include the followin
  s.holdings=[{ticker:'J69U',exited:true,accountType:'Cash',shares:0}];s.watchlist=[];s.strategyCategories={J69U:'anchor'};const inactive=model(s,c);assert.ok(!inactive.rows.some(r=>r.symbol==='J69U'));assert.equal(inactive.inactiveCategories[0].category,'selective');
 });
 
-test('My decisions sizes an unfilled stage and a subsequent stage while funding awaits review',()=>{
+test('My decisions estimates open stages while legacy fill cash awaits review',()=>{
  const s=state(),c=config(s);
- c.funding.confirmed=false;
  const anchor=c.plans.AAA;
  anchor.stages[1].completed=true;
  anchor.stages[1].spent=1900;
@@ -150,4 +149,17 @@ test('retired holding overlap does not supply card controls, IV or support input
  assert.match(html,/Anchor · Buy · Holding/);
  assert.doesNotMatch(html,/data-card-category|data-remove-watchlist/);
  assert.match(renderOpportunityCard(watch,{show:String,today}),/data-card-category="BBB"/);
+});
+
+test('saved funding and a pending order update available cash without a confirmation signature',()=>{
+ const s=state();
+ const c={...config(s),funding:{confirmed:false,liabilities:200,pending:700}};
+ const first=model(s,c);
+ assert.equal(first.rows[0].status,'eligible');
+ const ordered=action(c,first.rows[0],'ordered',{amount:1000});
+ const changed={...s,cash:{...s.cash,growth:s.cash.growth-5000}};
+ const next=model(changed,ordered);
+ assert.equal(next.reserved,1000);
+ assert.equal(next.funding.available,first.funding.available-6000);
+ assert.equal(next.rows[1].status,'eligible');
 });

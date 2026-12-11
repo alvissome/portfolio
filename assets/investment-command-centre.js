@@ -6,7 +6,7 @@ import {planAction,previewActionPlan,potentialSale} from './investment-actions.j
 import {cashAllowance,recordCashUse} from './cc-cash-allowance.js?v=redistribution-20261115';
 import {categoryFor,normalizeStrategyCategories} from './strategy-categories.js?v=entry-sizing-20261114';
 import {resolveWatchlistLevels} from './watchlist-levels.js';
-import {RULE_VERSION,fundingSignature,strategyFunding,previewPurchase,remainingBuyStages,recordStageFill} from './investment-strategy.js?v=stage-history-20261118';
+import {RULE_VERSION,fundingSignature,strategyFunding,previewPurchase,remainingBuyStages,recordStageFill} from './investment-strategy.js?v=use-saved-funding-20261211';
 const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(id)&&!['constructor','prototype','__proto__'].includes(id);
 const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value));
 const positive=n=>Number.isFinite(Number(n))&&Number(n)>0;
@@ -54,7 +54,7 @@ export function buildCommandCentre(state,research,config,{today,now=Date.now()}=
     for(const h of state.holdings||[])if(h.accountType==='Cash'&&!h.exited){const timestamp=Number(state.priceCache?.[h.ticker]?.timestamp);if(!(timestamp>0)||now-timestamp>4*86400000)throw Error('Sync current holding prices for '+h.ticker+' before sizing the portfolio.');}
     funding=strategyFunding(state,{...config.funding,pending:Number(config.funding?.pending||0)+reserved});
   }catch(e){fundingError=e.message;}
-  for(const value of [funding,displayFunding])if(value){value.available=Math.max(0,value.available-allowance.spent);value.unreconciledByCompany=allowance.byCompany;if(allowance.needsReconciliation||allowance.legacyReviewRequired||fundingError)value.confirmed=false;}
+  for(const value of [funding,displayFunding])if(value){value.available=Math.max(0,value.available-allowance.spent);value.unreconciledByCompany=allowance.byCompany;}
   if(allowance.needsReconciliation)fundingError='New StocksCafe cash import: review which CC spending is already included before using another purchase preview.';
   if(allowance.legacyReviewRequired)fundingError='Review your opening CC cash allowance: earlier fill history has not been charged automatically. Include any unimported earlier spend in Other unavailable cash.';
   const rows=universe.map(item=>{
@@ -66,7 +66,7 @@ export function buildCommandCentre(state,research,config,{today,now=Date.now()}=
       const levels=expectedLevels(company);
       const levelsChanged=!!plan&&(levels.length!==plan.stages.length||plan.stages.some((s,i)=>levels[i]?.key!==s.key||levels[i]?.price!==s.price)||company.currency!==plan.currency);
       result=plan&&planAction(plan)!=='buy'?previewActionPlan(plan,company,{today,quoteFresh:!stale&&(!company.quote.currency||company.quote.currency===company.currency)}):!plan?{status:'review',amount:null,reasons:[company.category?'No plan set. Set up Buy, Sell or Hold when you decide to act.':'Choose Anchor, Core or Selective in Holdings or Watchlist.']}
-        :!funding?{status:'review',amount:null,reasons:[fundingError]}
+        :!funding||fundingError?{status:'review',amount:null,reasons:[fundingError]}
         :previewPurchase(plan,funding,{close:company.quote?.close,priceStale:stale,fx:company.currency==='SGD'?1:state.fxRates?.[company.currency],iv:company.iv,category:company.category,today,lotSize:plan.lotSize,oddLots:plan.oddLots,rounding:plan.rounding,levelsChanged});
       if(result.status==='eligible'&&(!(result.amount>0)||!(result.units>0)))result={...result,status:'review',amount:null,reasons:[result.amount>0?'The budget cannot fund one order increment. Review the budget and share increment.':'No purchase capacity remains under the company ceiling or available cash.']};
     }catch(e){result={status:'review',amount:null,reasons:[e.message]};}
@@ -170,7 +170,7 @@ export function settleOrder(config,id,{kind,spent,execution,completed=false,date
   const order=config.decisions?.[id];if(!order||order.status!=='ordered')throw Error('This pending order has already been reconciled.');
   if(!['cancelled','filled'].includes(kind))throw Error('Choose cancel or record final fill.');
   const next={...order,status:kind,reserved:0,updatedAt:now};
-  let plans=config.plans,funding=config.funding;
+  let plans=config.plans;
   if(kind==='filled'){
     if(!positive(spent)||!date(fillDate)||fillDate>today)throw Error('Enter positive actual spend and a valid fill date.');
     const plan=plans?.[order.symbol];if(!plan||plan.id!==order.planId)throw Error('The original purchase plan must be recovered before recording this fill.');
@@ -178,9 +178,9 @@ export function settleOrder(config,id,{kind,spent,execution,completed=false,date
     if(!stage)throw Error('The original purchase stage must be recovered before recording this fill.');
     const updated=recordStageFill({...plan,stages:[stage]},stage.id,{spent:stage.spent+Number(spent),execution:execution&&cashBasis?{...execution,cashUseId:cashId}:execution,completed:stage.completed||completed,date:fillDate}).stages[0];
     const changed={...plan,...(active?{stages:plan.stages.map(s=>s.id===stage.id?updated:s)}:{archivedStages:plan.archivedStages.map(s=>s.id===stage.id?updated:s)})};
-    plans={...plans,[order.symbol]:changed};funding=cashBasis?funding:{...funding,confirmed:false};
+    plans={...plans,[order.symbol]:changed};
     next.actualSpend=Number(spent);next.fillDate=fillDate;next.stageCompleted=updated.completed;
   }
-  const settled={...config,plans,funding,decisions:{...config.decisions,[id]:next}};
+  const settled={...config,plans,decisions:{...config.decisions,[id]:next},...(kind==='filled'&&!cashBasis?{cashTrackingVersion:0}:{})};
   return kind==='filled'&&cashBasis?recordCashUse(settled,{id:cashId,symbol:order.symbol,amount:Number(spent),date:fillDate,now,basis:cashBasis,stageId:order.stageId,orderId:id}):settled;
 }
