@@ -141,7 +141,7 @@ export function buildCommandCentre(state,research,config,{today,now=Date.now()}=
       pendingOrders:decisions.filter(d=>d.status==='ordered').length,decisions:decisions.length},
     totalSuggested:visible.filter(r=>r.status==='eligible').reduce((n,r)=>n+r.result.amount,0)};
 }
-export function addDecision(config,row,{kind,id,now,until,amount,note='',today=String(now||'').slice(0,10)}={}){
+export function addDecision(config,row,{kind,id,now,until,amount,note='',brokerOrderRef='',today=String(now||'').slice(0,10)}={}){
   if(!validId(id))throw Error('Invalid decision identity.');
   if(config.decisions?.[id])throw Error('This decision already exists.');
   if(!row?.symbol||!row.context||!['reviewed','deferred','dismissed','ordered'].includes(kind))throw Error('Invalid decision action.');
@@ -154,6 +154,13 @@ export function addDecision(config,row,{kind,id,now,until,amount,note='',today=S
   if(kind==='deferred')record.until=until;
   if(kind==='ordered'){
     if(planAction(row.plan)!=='buy'||row.status!=='eligible'||!positive(amount)||Number(amount)>row.result.amount)throw Error('The pending order must fit the currently eligible purchase amount.');
+    const reference=String(brokerOrderRef).trim();
+    if(reference){
+      if(!/^[A-Za-z0-9_.:-]{1,64}$/.test(reference)||Object.values(config.decisions||{}).some(d=>d.brokerOrderRef===reference)){
+        throw Error('Use a unique IBKR Order Reference with up to 64 letters, digits or . _ : - characters.');
+      }
+      record.brokerOrderRef=reference;
+    }
     record.reserved=Number(amount);record.originalReserved=Number(amount);
     record.unitEstimate=Math.floor(Number(amount)/(row.result.maxEntry*(row.currency==='SGD'?1:row.fx)*row.result.lot)+1e-10)*row.result.lot;record.entryLimit=row.result.maxEntry;record.currency=row.currency;
   }

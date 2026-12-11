@@ -44,10 +44,19 @@ jobs:
         run: node .github/scripts/portfolio-sync/audit.mjs --source stockscafe
         env:
           STOCKSCAFE_MCP_READ_TOKEN: ${{ secrets.STOCKSCAFE_MCP_READ_TOKEN }}
-      - name: Check for an unmatched pilot fill
+      - name: Install personal stage sync dependencies
+        if: ${{ !cancelled() && env.SOURCE_MODE == 'scheduled-dashboard' }}
+        run: npm install --no-audit --no-fund
+        working-directory: .github/scripts
+      - name: Sync filled stages and check for an unmatched pilot fill
         if: ${{ !cancelled() && env.SOURCE_MODE == 'scheduled-dashboard' }}
         run: node .github/scripts/portfolio-sync/audit.mjs --source trade-reconcile
         env:
           STOCKSCAFE_MCP_READ_TOKEN: ${{ secrets.STOCKSCAFE_MCP_READ_TOKEN }}
           IBKR_FLEX_TOKEN: ${{ secrets.IBKR_FLEX_TOKEN }}
+          CC_STAGE_SYNC: 'true'
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          CC_STAGE_OWNER_UID: ${{ vars.PORTFOLIO_ALERT_UID || vars.NOTION_PORTFOLIO_UID }}
+          CC_STAGE_OWNER_EMAIL: ${{ secrets.PORTFOLIO_ALERT_OWNER_EMAIL || secrets.PORTFOLIO_ALERT_TO }}
           IBKR_FLEX_TRADES_QUERY_ID: ${{ secrets.IBKR_FLEX_TRADES_QUERY_ID }}

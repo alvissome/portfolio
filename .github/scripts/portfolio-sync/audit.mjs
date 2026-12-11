@@ -139,6 +139,18 @@ async function main() {
         const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_TRADES_QUERY_ID,from,to});
         if (report.format!=='csv') throw Error('Trade reconciliation requires a Flex CSV.');
         console.log('Live trade reconciliation: IBKR Flex CSV retrieved.');
+        let stageSyncFailed=false;
+        if (process.env.CC_STAGE_SYNC==='true' && !privatePreview) {
+          try {
+            const {syncPersonalStages}=await import('./run-cc-stage-sync.mjs');
+            await syncPersonalStages({csv:report.body,from,through:to,now:new Date(today).toISOString()});
+            console.log('Command Centre stage sync completed.');
+          } catch {
+            // Never include account, broker, or private portfolio details in Actions.
+            console.error('Command Centre stage sync did not complete. Check the personal worker configuration and private queue.');
+            stageSyncFailed=true;
+          }
+        }
         const transactions=await readStocksCafePilotTrades(client,tools,labels,{from,to});
         if (privatePreview) {
           const preview=previewPilotTrade({ledger,flexCsv:report.body,transactions,to});
@@ -154,6 +166,7 @@ async function main() {
           unmatchedFillCandidateObserved:result.missing.length>0,
           unmatchedStocksCafeEvidence:result.unlinkedDestination>0
         }));
+        if (stageSyncFailed) process.exitCode=1;
         return;
       }
       if (values.source==='stockscafe-trades') {

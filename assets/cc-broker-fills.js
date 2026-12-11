@@ -42,17 +42,20 @@ export function readBrokerFills(csv) {
 export function brokerStageChoices(config, fill) {
   const plan = config.plans?.[fill.symbol];
   if (!plan || (plan.action && plan.action !== 'buy') || plan.currency !== fill.currency) return [];
-  const plans = Object.values(config.plans);
+  if (brokerFillAlreadyRecorded(config, fill)) return [];
   const pending = Object.values(config.decisions || {}).filter(order => order.status === 'ordered' && order.symbol === fill.symbol);
-  const alreadyRecorded = plans.some(other => planStages(other).some(stage => (stage.fills || []).some(entry =>
-    entry.brokerReference === reference(fill) || (other.symbol === fill.symbol && adjacentTradeDate(entry.date, fill.date)
-      && Number(entry.quantity) === fill.quantity && Number(entry.price) === fill.price))));
-  if (alreadyRecorded) return [];
   const nearbyLegacyFill = planStages(plan).some(stage => adjacentTradeDate(stage.fillDate, fill.date) && stage.spent > 0
     && !(stage.fills || []).some(entry => entry.date === stage.fillDate));
   if (nearbyLegacyFill) return [];
   return (plan.stages || []).filter(stage => !stage.skipped && !stage.completed
     && (!pending.length || pending.length === 1 && pending[0].planId === plan.id && pending[0].stageId === stage.id));
+}
+
+export function brokerFillAlreadyRecorded(config, fill) {
+  const plans = Object.values(config.plans || {});
+  return plans.some(other => planStages(other).some(stage => (stage.fills || []).some(entry =>
+    entry.brokerReference === reference(fill) || (!entry.brokerReference && other.symbol === fill.symbol && adjacentTradeDate(entry.date, fill.date)
+      && Number(entry.quantity) === fill.quantity && Number(entry.price) === fill.price))));
 }
 
 export function previewBrokerStageFill(config, state, fill, options) {
