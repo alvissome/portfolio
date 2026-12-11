@@ -36,6 +36,7 @@ export function recordStageCashFill(config,symbol,stageId,fill,{id,now,state}){
 export function correctStageCashFill(config,symbol,stageId,index,{quantity,price,date,today,now}){
  const plan=config.plans?.[symbol],stage=plan?.stages.find(s=>s.id===stageId),original=stage?.fills?.[index];
  if(!original)throw Error('This fill is no longer available.');
+ if(original.brokerReference)throw Error('Review corrections against a new IBKR statement before changing this broker fill.');
  if(Object.values(config.decisions||{}).some(d=>d.status==='ordered'&&d.symbol===symbol&&d.stageId===stageId))throw Error('Resolve the pending order before editing a fill for this stage.');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||date>today)throw Error('Enter a valid fill date on or before today.');
  const matches=e=>e?.symbol===symbol&&e.stageId===stageId&&e.date===original.date&&e.amount===original.amount;

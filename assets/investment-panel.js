@@ -1,9 +1,10 @@
 import {activeWatchlist} from './active-watchlist.js';
+import {brokerStageChoices,previewBrokerStageFill,readBrokerFills} from './cc-broker-fills.js';
 import {openPriceChart} from './ticker-chart.js';
 import {researchProcessingLabel,researchComparisonLabel} from './research-panel.js?v=plan-research-20261115';
 import {redistributeBudget} from './budget-redistribution.js?v=redistribution-20261115';
 import {planAction,saveActionPlan,planWatchlistAddition,validateResearchOverrides,nextHoldSupport} from './investment-actions.js?v=hold-support-20261118';
-import {cashImportBasis,recordStageCashFill,correctStageCashFill,reconcileCashUse,cashUseCanBeIncluded} from './cc-cash-allowance.js?v=stage-history-20261118';
+import {cashImportBasis,recordStageCashFill,correctStageCashFill,reconcileCashUse,cashUseCanBeIncluded} from './cc-cash-allowance.js?v=ibkr-fills-20261211';
 import {renderPlanBreakdown} from './investment-plan-breakdown.js?v=compact-settings-20261115';
 import {money,amount,quantityText} from './investment-format.js?v=compact-price-20261114';
 import {recordPlanReview,companyDecisionText,NOTION_REVIEW_URL} from './investment-review.js?v=hold-support-20261118';
@@ -36,6 +37,7 @@ export function createInvestmentComponent(React,jsx){
 export function mountInvestmentPanel(root,{overview,state:initial,research:initialResearch,storage,onCategoryChange,onViewChange=()=>{},onWatchlistAdd,onWatchlistRemove,onPlansChange,onRebalance}){
   let state=initial,research=initialResearch,config={plans:{},funding:{},decisions:{}},loaded=false,alive=true,busy=false,error='',notice='',watchStop=null,pendingCloud=null,cloudSnapshot='',draftDirty=false,filter='opportunities',expandedDecision='',categoryFilter='all',categorySort='none',actionFilter=['buy','hold','sell'],categoryChange=onCategoryChange,selectedSymbol='',draftEdits={},addWatchlist=onWatchlistAdd,removeWatchlist=onWatchlistRemove;
   let chartDialog=null;
+  let brokerFills=null, brokerPreview=null, brokerFileRequest=0;
   let marketContext=null,alertStatus=null,marketError='',marketBusy=false,renderedOn='';
   function renderOverview(model){
     if(!overview)return;
@@ -150,6 +152,31 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     const pending=rows.filter(e=>cashUseCanBeIncluded(e,state));
     return `<details data-section="cash-use" ${model.allowance.needsReconciliation?'open':''}><summary>CC cash used since import · ${show(model.allowance.spent)}</summary><p>These planning deductions do not post ledger transactions or change imported holdings/balances. Keep them until a new StocksCafe cash import reflects the spending.</p>${pending.length||model.allowance.needsReconciliation?`<form data-cash-reconcile><p>Reconcile against your latest StocksCafe cash import. Select only spending already included in that balance; unselected records carry forward.</p>${pending.map(e=>`<label><input type="checkbox" name="included" value="${esc(e.id)}"> ${esc(e.date)} · ${esc(e.symbol)} · ${show(e.amount)} is included in StocksCafe</label>`).join('')}<label><input type="checkbox" name="confirmed" required> I checked these against the imported StocksCafe cash balance.</label><button>Reconcile CC cash use</button></form>`:''}<div class="ic-support-table-wrap"><table><thead><tr><th>Date</th><th>Company</th><th>Cash used (SGD)</th></tr></thead><tbody>${rows.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.symbol)}</td><td>${show(e.amount)}</td></tr>`).join('')}</tbody></table></div></details>`;
   }
+  function renderBrokerFills(open){
+    const available=(brokerFills||[]).map((fill,index)=>({fill,index,stages:brokerStageChoices(config,fill)}))
+      .filter(row=>row.stages.length);
+    const preview=brokerPreview;
+    const options=({fill,stages,index})=>{
+      const planned=config.plans[fill.symbol].plannedEntryKey;
+      const pending=Object.values(config.decisions||{}).some(order=>order.status==='ordered'&&order.symbol===fill.symbol);
+      return `<form data-preview-broker-fill="${index}">
+        <p><strong>${esc(fill.symbol)} · ${esc(fill.date)}</strong> · ${esc(fill.quantity)} shares at ${esc(money(fill.price,fill.currency))} · broker cash debit ${esc(money(fill.debit,fill.currency))}</p>
+        <label>Stage<select name="stageId" required><option value="">Choose stage</option>${stages.map(stage=>`<option value="${esc(stage.id)}" ${stage.key===planned?'selected':''}>${esc(stage.key.toUpperCase())}</option>`).join('')}</select></label>
+        <label>SGD per ${esc(fill.currency)}<input name="fx" type="number" min="0.000001" step="any" value="${esc(fill.fxRateToBase??'')}" required></label>
+        <label>Is the debit already in your dashboard cash?<select name="cash" required><option value="">Choose cash treatment</option><option value="included">Already included</option><option value="outstanding">Still to deduct for planning</option></select></label>
+        <label><input type="checkbox" name="completed"> This completes the stage</label>
+        ${pending?'<label><input type="checkbox" name="finalOrder"> This is the final execution of the recorded order</label>':''}
+        <button>Preview fill</button>
+      </form>`;
+    };
+    return `<details data-section="broker-fills" ${open?'open':''}><summary>IBKR fills</summary>
+      <label>Load an IBKR Flex Trades CSV<input type="file" accept=".csv,text/csv" data-broker-file ${loaded?'':'disabled'}></label>
+      ${preview?`<form data-save-broker-fill><p><strong>${esc(preview.fill.symbol)} ${esc(preview.result.stageKey.toUpperCase())}</strong> · ${esc(preview.fill.date)} · ${esc(preview.fill.quantity)} shares · broker cash debit ${esc(money(preview.fill.debit,preview.fill.currency))} · fees and tax ${esc(money(preview.fill.fees,preview.fill.currency))} · CC stage spend ${show(preview.result.execution.amount)} · planning cash deduction ${show(preview.result.allowanceDebit)} · stage ${preview.result.stageCompleted?'completed':'open'}</p>
+        <p>IBKR account ending ${esc(preview.fill.account.slice(-4))} · execution ${esc(preview.fill.executionId)}</p>
+        <button>Approve and record fill</button> <button type="button" class="ic-secondary" data-cancel-broker-preview>Cancel preview</button></form>`
+        :available.length?available.map(options).join(''):brokerFills?'<p>No unrecorded executions with an eligible stage were found in this file.</p>':''}
+    </details>`;
+  }
   function render(){
     if(!alive)return;
     renderedOn=today();
@@ -174,6 +201,7 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
       ${model.incompleteSales?'<p class="ic-meta">Some planned sales lack FX and are excluded from potential cash.</p>':''}
       ${renderCommandCentre(model,{show,today:today(),filter,categoryFilter,categorySort,actionFilter,expandedSymbol:expandedDecision,marketContext,includeOverview:!overview})}
       <details data-section="email-alerts" ${open.has('email-alerts')?'open':''}><summary>Email alerts · ${esc(config.alerts?.enabled===false?'Paused':alertStatus?.mode||'Setup pending')}</summary><p>Daily checks follow all current Cash holdings and Watchlist tickers, including tickers in My decisions and Opportunities. Approaching: within 5% above the nearest support. Each support price is notified once; new daily drops below 3% and 5% can each notify once. Every email includes SPX context, with recent ticker headlines on drop alerts.</p><p class="ic-meta">${alertStatus?.checkedAt?'Last worker check: '+esc(new Date(alertStatus.checkedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'}))+' SGT. ':''}${alertStatus?.lastAcceptedAt?'Last email accepted by provider: '+esc(new Date(alertStatus.lastAcceptedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'}))+' SGT. ':''}${esc(alertStatus?.lastError||'')}${alertStatus?.tickers!=null?' Quotes checked: '+esc(alertStatus.quoted)+'/'+esc(alertStatus.tickers)+'. '+esc(alertStatus.unavailable||0)+' input(s) need review.':''}</p>${alertStatus?.warnings?.length?'<ul class="ic-meta">'+alertStatus.warnings.map(w=>'<li>'+esc(w.symbol)+': '+esc(w.reason)+'</li>').join('')+'</ul>':''}<form data-alert-settings><label><input type="checkbox" name="enabled" ${config.alerts?.enabled===false?'':'checked'}> Enable personal email alerts once delivery is configured</label><button ${!loaded?'disabled':''}>Save alert preference</button></form><p class="ic-meta">Existing breached levels are baselined at startup. Pausing does not build an email backlog. SPX uses completed daily closes; ticker quotes may be delayed. One email groups all new alerts by ticker. Delivery is scheduled for 8 am Singapore time. If the early check runs late, the digest may arrive later.</p></details>
+      ${renderBrokerFills(open.has('broker-fills')||!!brokerPreview)}
       ${renderCashAllowance(model)}
       <details data-section="funding" ${open.has('funding')||model.allowance.legacyReviewRequired?'open':''}><summary>Confirm strategy funding</summary>
         <form data-funding>${field('liabilities','Related liabilities (SGD)',config.funding.liabilities??0,'type="number" min="0" step="0.01" required')}${field('pending','Other unavailable cash: external orders or unrecorded spending (SGD)',config.funding.pending??0,'type="number" min="0" step="0.01" required')}
@@ -204,6 +232,22 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
 `;
     root.querySelectorAll('[data-command-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.commandFilter;onViewChange(filter);render();});
     root.querySelector('[data-retry-cloud]')?.addEventListener('click',()=>reload());
+    root.querySelector('[data-broker-file]').onchange=async event=>{
+      const file=event.target.files[0];
+      if(!file)return;
+      const request=++brokerFileRequest;
+      brokerFills=null;brokerPreview=null;error='';notice='';
+      try{
+        const csv=await file.text();
+        if(request!==brokerFileRequest||!alive)return;
+        brokerFills=readBrokerFills(csv);
+      }catch(e){
+        if(request!==brokerFileRequest||!alive)return;
+        error=e.message;
+      }
+      render();
+    };
+    root.querySelector('[data-cancel-broker-preview]')?.addEventListener('click',()=>{brokerPreview=null;render();});
     root.querySelector('[data-alert-settings]')?.addEventListener('submit',async event=>{
       event.preventDefault();error='';
       const enabled=new FormData(event.currentTarget).get('enabled')==='on';
@@ -332,6 +376,25 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
       fresh.plannedEntryKey=execution.stage.key;
       fresh.stages=fresh.stages.map(s=>s.key===execution.stage.key?{...s,entryPrice:execution.entry,purchaseQuantity:execution.units,purchaseBudget:s.spent+Math.min(execution.capacity,Math.ceil((execution.spend-1e-9)*100)/100)}:s);
       await save(recordPlanReview(config,fresh,{id:crypto.randomUUID(),now:new Date().toISOString(),holding:funding.byCompany[symbol]??0,base:funding.base,shares:c.shares}));await clearRebalancing(symbol);delete draftEdits[symbol];
+    });
+    root.querySelectorAll('[data-preview-broker-fill]').forEach(form=>form.onsubmit=action(async(fd,form)=>{
+      const fill=brokerFills[Number(form.dataset.previewBrokerFill)];
+      const options={stageId:fd.get('stageId'),fx:fd.get('fx'),included:fd.get('cash')==='included',
+        completed:fd.get('completed')==='on',finalOrder:fd.get('finalOrder')==='on',
+        now:new Date().toISOString(),today:today(),cashId:crypto.randomUUID()};
+      const result=previewBrokerStageFill(config,state,fill,options);
+      brokerPreview={fill,options,result,version:stableJSON(config),cashBasis:cashImportBasis(state)};
+    }));
+    const brokerSave=root.querySelector('[data-save-broker-fill]');
+    if(brokerSave)brokerSave.onsubmit=action(async()=>{
+      const preview=brokerPreview;
+      if(preview.version!==stableJSON(config)||preview.cashBasis!==cashImportBasis(state)){
+        brokerPreview=null;
+        throw Error('The saved plan or cash basis changed. Preview the fill again.');
+      }
+      await save(preview.result.next);
+      brokerPreview=null;
+      notice='IBKR fill recorded in the Command Centre.';
     });
     const executionFor=(fd,form)=>{
       const currency=form.querySelector('[data-fill-preview]').dataset.currency;
