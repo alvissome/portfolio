@@ -1,5 +1,5 @@
 import {activeWatchlist} from './active-watchlist.js';
-import {brokerFillAlreadyRecorded,brokerStageChoices,previewBrokerStageFill,readBrokerFills} from './cc-broker-fills.js';
+import {brokerFillAlreadyRecorded,brokerStageChoices,previewBrokerStageFill} from './cc-broker-fills.js';
 import {openPriceChart} from './ticker-chart.js';
 import {researchProcessingLabel,researchComparisonLabel} from './research-panel.js?v=plan-research-20261115';
 import {redistributeBudget} from './budget-redistribution.js?v=redistribution-20261115';
@@ -37,7 +37,7 @@ export function createInvestmentComponent(React,jsx){
 export function mountInvestmentPanel(root,{overview,state:initial,research:initialResearch,storage,onCategoryChange,onViewChange=()=>{},onWatchlistAdd,onWatchlistRemove,onPlansChange,onRebalance}){
   let state=initial,research=initialResearch,config={plans:{},funding:{},decisions:{}},loaded=false,alive=true,busy=false,error='',notice='',watchStop=null,pendingCloud=null,cloudSnapshot='',draftDirty=false,filter='opportunities',expandedDecision='',categoryFilter='all',categorySort='none',actionFilter=['buy','hold','sell'],categoryChange=onCategoryChange,selectedSymbol='',draftEdits={},addWatchlist=onWatchlistAdd,removeWatchlist=onWatchlistRemove;
   let chartDialog=null;
-  let brokerFills=null, brokerPreview=null, brokerFileRequest=0;
+  let brokerPreview=null, emailSettingsStatus='', emailSettingsError='';
   let marketContext=null,alertStatus=null,marketError='',marketBusy=false,renderedOn='';
   function renderOverview(model){
     if(!overview)return;
@@ -75,7 +75,7 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     marketError=market.status==='rejected'?'Could not read the saved SPX check. Reload to retry.':'';
     alertStatus=alerts.status==='fulfilled'?alerts.value||null:{mode:'Status unavailable'};
     if(!draftDirty&&(!overview||renderedOn!==today()||previousAlert!==JSON.stringify(alertStatus)))render();
-    else updateOverview();
+    else {updateOverview();renderEmailSettings();}
   }
   const marketTimer=setInterval(()=>void refreshMarket(),5*60000);
   globalThis.window?.addEventListener('focus',refreshMarket);
@@ -115,7 +115,7 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     };
   };
   const onDraftInput=event=>{
-    if(event.target?.closest?.('[data-plan],[data-decision-form],[data-settle-order],[data-fill],[data-correct-fill],[data-cash-use],[data-alert-settings]'))draftDirty=true;
+    if(event.target?.closest?.('[data-plan],[data-decision-form],[data-settle-order],[data-fill],[data-correct-fill],[data-cash-use]'))draftDirty=true;
   };
   root.addEventListener('input',onDraftInput);
   root.addEventListener('change',onDraftInput);
@@ -146,6 +146,38 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     try{await storage.save(next);if(alive){config=next;cloudSnapshot=stableJSON(next);draftDirty=false;onPlansChange?.(config.plans);notice='Saved to cloud. Preview only; no order or notification sent.';}}catch(e){if(alive&&/unconfirmed|another tab|another action|changed in/i.test(e.message||'')){try{pendingCloud=await storage.readLatest?.();}catch{}cloudWarning();}throw e;}finally{busy=false;}
   }
   async function clearRebalancing(symbol){if(state.rebalancingSymbols?.[symbol]&&onRebalance){await onRebalance(symbol,false);state={...state,rebalancingSymbols:{...state.rebalancingSymbols,[symbol]:false}};}}
+  function renderEmailSettings(){
+    const host=root.ownerDocument?.querySelector('[data-cc-email-settings]');
+    if(!host)return;
+    if(state.privacyMode){host.replaceChildren();return;}
+    const mode=config.alerts?.enabled===false?'Paused':alertStatus?.mode||'Setup pending';
+    const checkedAt=alertStatus?.checkedAt?new Date(alertStatus.checkedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'}):'';
+    const acceptedAt=alertStatus?.lastAcceptedAt?new Date(alertStatus.lastAcceptedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'}):'';
+    const checked=host.querySelector('input')?.checked;
+    const keepChoice=host.querySelector('input')===host.ownerDocument.activeElement;
+    host.innerHTML=`<section aria-label="Email alerts" class="space-y-2"><h3 class="font-semibold text-gray-900">Email alerts · ${esc(mode)}</h3>
+      <p class="text-sm text-gray-600">The daily digest covers SPX, support levels and large drops for Cash holdings and Watchlist tickers. Delivery is scheduled for 8 am Singapore time.</p>
+      ${checkedAt?`<p class="text-xs text-gray-600">Last worker check ${esc(checkedAt)} SGT.</p>`:''}
+      ${acceptedAt?`<p class="text-xs text-gray-600">Last email accepted by provider ${esc(acceptedAt)} SGT.</p>`:''}
+      ${alertStatus?.tickers!=null?`<p class="text-xs text-gray-600">Quotes checked ${esc(alertStatus.quoted)}/${esc(alertStatus.tickers)}. ${esc(alertStatus.unavailable||0)} need review.</p>`:''}
+      ${alertStatus?.lastError?`<p class="text-sm text-gray-600">${esc(alertStatus.lastError)}</p>`:''}
+      ${alertStatus?.warnings?.length?`<ul class="text-xs text-gray-600">${alertStatus.warnings.map(w=>`<li>${esc(w.symbol)} · ${esc(w.reason)}</li>`).join('')}</ul>`:''}
+      <form data-alert-settings class="space-y-2"><label class="block text-sm"><input type="checkbox" name="enabled" ${(keepChoice?checked:config.alerts?.enabled!==false)?'checked':''} ${!loaded||busy?'disabled':''}> Enable daily email alerts</label>
+      <button class="bg-[#1a3a5c] px-3 py-1.5 rounded text-white text-sm disabled:opacity-50" ${!loaded||busy?'disabled':''}>Save alert preference</button></form>
+      ${emailSettingsStatus?`<p role="status" class="text-sm">${esc(emailSettingsStatus)}</p>`:''}${emailSettingsError?`<p role="alert" class="text-sm text-red-700">${esc(emailSettingsError)}</p>`:''}</section>`;
+    if(keepChoice)host.querySelector('input')?.focus({preventScroll:true});
+    host.querySelector('form').onsubmit=async event=>{
+      event.preventDefault();
+      const enabled=new FormData(event.currentTarget).get('enabled')==='on';
+      emailSettingsError='';emailSettingsStatus='Saving…';
+      const status=save({...config,alerts:{...config.alerts,enabled}});
+      renderEmailSettings();
+      try{await status;emailSettingsStatus=enabled?'Email alerts enabled.':'Email alerts paused.';}
+      catch(problem){emailSettingsStatus='';emailSettingsError=problem.message;}
+      renderEmailSettings();
+    };
+  }
+  root.ownerDocument?.addEventListener('cc-email-settings-mounted',renderEmailSettings);
   function renderCashAllowance(model){
     const rows=model.allowance.entries;
     if(!rows.length)return '<p class="ic-meta">CC cash tracking only affects planning. Imported StocksCafe holdings, balances and performance history remain unchanged.</p>';
@@ -157,13 +189,11 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
   const brokerCashAlreadyIncluded = fill => !!config.brokerSync?.cashThrough
     && fill.date<config.brokerSync.cashThrough && config.brokerSync.cashBasis===cashImportBasis(state);
   function renderBrokerFills(open){
-    const available=(brokerFills||[]).map((fill,index)=>({fill,index,stages:brokerStageChoices(config,fill)}))
-      .filter(row=>row.stages.length);
     const preview=brokerPreview;
-    const options=({fill,stages,index,scheduled=false})=>{
+    const options=({fill,stages,index})=>{
       const planned=config.plans[fill.symbol].plannedEntryKey;
       const pending=Object.values(config.decisions||{}).some(order=>order.status==='ordered'&&order.symbol===fill.symbol);
-      return `<form data-preview-broker-fill="${index}" ${scheduled?'data-scheduled-broker-fill':''}>
+      return `<form data-preview-broker-fill="${index}">
         <p><strong>${esc(fill.symbol)} · ${esc(fill.date)}</strong> · ${esc(fill.quantity)} shares at ${esc(money(fill.price,fill.currency))} · broker cash debit ${esc(money(fill.debit,fill.currency))}</p>
         <label>Stage<select name="stageId" required><option value="">Choose stage</option>${stages.map(stage=>`<option value="${esc(stage.id)}" ${stage.key===planned?'selected':''}>${esc(stage.key.toUpperCase())}</option>`).join('')}</select></label>
         <label>SGD per ${esc(fill.currency)}<input name="fx" type="number" min="0.000001" step="any" value="${esc(fill.fxRateToBase??'')}" required></label>
@@ -184,23 +214,24 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     };
     const review=brokerReview();
     const sync=config.brokerSync;
-    return `<details data-section="broker-fills" ${open||review.length?'open':''}><summary>IBKR fills${review.length?' · '+review.length+' to review':''}</summary>
+    if(!review.length&&!sync?.omitted&&!preview)return '';
+    return `<details data-section="broker-fills" ${open?'open':''}><summary>IBKR fills${review.length?' · '+review.length+' to review':''}</summary>
       ${sync?`<p class="ic-meta">Scheduled report through ${esc(sync.through)}.${sync.omitted?' '+esc(sync.omitted)+' additional items exceed the displayed review limit.':''}</p>`:''}
       ${preview?'':review.map((row,index)=>{
         const stages=row.actionable&&row.fill?brokerStageChoices(config,row.fill):[];
         return `<section><p><strong>${esc(row.symbol)} · ${esc(row.date)}</strong> · ${esc(reasons[row.reason]||'Review required.')}
           ${!stages.length&&row.fill?` ${esc(row.fill.quantity)} shares at ${esc(money(row.fill.price,row.fill.currency))} · broker cash debit ${esc(money(row.fill.debit,row.fill.currency))}`:''}</p>
-          ${stages.length?options({fill:row.fill,stages,index,scheduled:true}):''}</section>`;
+          ${stages.length?options({fill:row.fill,stages,index}):''}</section>`;
       }).join('')}
-      <label>Load an IBKR Flex Trades CSV<input type="file" accept=".csv,text/csv" data-broker-file ${loaded?'':'disabled'}></label>
       ${preview?`<form data-save-broker-fill><p><strong>${esc(preview.fill.symbol)} ${esc(preview.result.stageKey.toUpperCase())}</strong> · ${esc(preview.fill.date)} · ${esc(preview.fill.quantity)} shares · broker cash debit ${esc(money(preview.fill.debit,preview.fill.currency))} · fees and tax ${esc(money(preview.fill.fees,preview.fill.currency))} · CC stage spend ${show(preview.result.execution.amount)} · planning cash deduction ${show(preview.result.allowanceDebit)} · stage ${preview.result.stageCompleted?'completed':'open'}</p>
         <p>IBKR account ending ${esc(preview.fill.account.slice(-4))} · execution ${esc(preview.fill.executionId)}</p>
         <button>Approve and record fill</button> <button type="button" class="ic-secondary" data-cancel-broker-preview>Cancel preview</button></form>`
-        :available.length?available.map(options).join(''):brokerFills?'<p>No unrecorded executions with an eligible stage were found in this file.</p>':''}
+        :''}
     </details>`;
   }
   function render(){
     if(!alive)return;
+    renderEmailSettings();
     renderedOn=today();
     const model=buildCommandCentre(state,research,config,{today:renderedOn});
     renderOverview(model);
@@ -222,7 +253,6 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
       ${fundingError?`<p class="pf-error">${esc(fundingError)} Known values remain visible below; purchase amounts require refreshed inputs.</p>`:''}${funding?`<details data-section="funding-breakdown" ${open.has('funding-breakdown')?'open':''}><summary>Portfolio and cash basis</summary><p>${funding.complete?'Strategy base':'Known portfolio subtotal (incomplete)'} <strong>${show(funding.base)}</strong> · holdings ${show(funding.invested)} + broker cash ${show(funding.broker)} + bank set aside ${show(funding.bank)} − liabilities ${show(funding.liabilities)}. CC cash used since import: ${show(model.allowance.spent)}. Pending order reservations: ${show(model.reserved)}. Available for other buys: <strong>${show(funding.available)}</strong>.</p></details>`:''}
       ${model.incompleteSales?'<p class="ic-meta">Some planned sales lack FX and are excluded from potential cash.</p>':''}
       ${renderCommandCentre(model,{show,today:today(),filter,categoryFilter,categorySort,actionFilter,expandedSymbol:expandedDecision,marketContext,includeOverview:!overview})}
-      <details data-section="email-alerts" ${open.has('email-alerts')?'open':''}><summary>Email alerts · ${esc(config.alerts?.enabled===false?'Paused':alertStatus?.mode||'Setup pending')}</summary><p>Daily checks follow all current Cash holdings and Watchlist tickers, including tickers in My decisions and Opportunities. Approaching: within 5% above the nearest support. Each support price is notified once; new daily drops below 3% and 5% can each notify once. Every email includes SPX context, with recent ticker headlines on drop alerts.</p><p class="ic-meta">${alertStatus?.checkedAt?'Last worker check: '+esc(new Date(alertStatus.checkedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'}))+' SGT. ':''}${alertStatus?.lastAcceptedAt?'Last email accepted by provider: '+esc(new Date(alertStatus.lastAcceptedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'}))+' SGT. ':''}${esc(alertStatus?.lastError||'')}${alertStatus?.tickers!=null?' Quotes checked: '+esc(alertStatus.quoted)+'/'+esc(alertStatus.tickers)+'. '+esc(alertStatus.unavailable||0)+' input(s) need review.':''}</p>${alertStatus?.warnings?.length?'<ul class="ic-meta">'+alertStatus.warnings.map(w=>'<li>'+esc(w.symbol)+': '+esc(w.reason)+'</li>').join('')+'</ul>':''}<form data-alert-settings><label><input type="checkbox" name="enabled" ${config.alerts?.enabled===false?'':'checked'}> Enable personal email alerts once delivery is configured</label><button ${!loaded?'disabled':''}>Save alert preference</button></form><p class="ic-meta">Existing breached levels are baselined at startup. Pausing does not build an email backlog. SPX uses completed daily closes; ticker quotes may be delayed. One email groups all new alerts by ticker. Delivery is scheduled for 8 am Singapore time. If the early check runs late, the digest may arrive later.</p></details>
       ${renderBrokerFills(open.has('broker-fills')||!!brokerPreview)}
       ${renderCashAllowance(model)}
       <details data-section="funding" ${open.has('funding')||model.allowance.legacyReviewRequired?'open':''}><summary>Confirm strategy funding</summary>
@@ -254,27 +284,7 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
 `;
     root.querySelectorAll('[data-command-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.commandFilter;onViewChange(filter);render();});
     root.querySelector('[data-retry-cloud]')?.addEventListener('click',()=>reload());
-    root.querySelector('[data-broker-file]').onchange=async event=>{
-      const file=event.target.files[0];
-      if(!file)return;
-      const request=++brokerFileRequest;
-      brokerFills=null;brokerPreview=null;error='';notice='';
-      try{
-        const csv=await file.text();
-        if(request!==brokerFileRequest||!alive)return;
-        brokerFills=readBrokerFills(csv);
-      }catch(e){
-        if(request!==brokerFileRequest||!alive)return;
-        error=e.message;
-      }
-      render();
-    };
     root.querySelector('[data-cancel-broker-preview]')?.addEventListener('click',()=>{brokerPreview=null;render();});
-    root.querySelector('[data-alert-settings]')?.addEventListener('submit',async event=>{
-      event.preventDefault();error='';
-      const enabled=new FormData(event.currentTarget).get('enabled')==='on';
-      try{await save({...config,alerts:{...config.alerts,enabled}});notice=enabled?'Alert preference enabled. The personal email worker must be configured before it sends.':'Email alerts paused. The worker will discard pending emails on its next check.';}catch(e){error=e.message;}render();
-    });
 
     const selector=root.querySelector('[name="symbol"]');
     const get=name=>root.querySelector('[data-plan] [name="'+name+'"]');
@@ -401,7 +411,7 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     });
     root.querySelectorAll('[data-preview-broker-fill]').forEach(form=>form.onsubmit=action(async(fd,form)=>{
       const index=Number(form.dataset.previewBrokerFill);
-      const fill=form.hasAttribute('data-scheduled-broker-fill')?brokerReview()[index]?.fill:brokerFills?.[index];
+      const fill=brokerReview()[index]?.fill;
       if(!fill)throw Error('The broker report changed. Review the current execution list.');
       const options={stageId:fd.get('stageId'),fx:fd.get('fx'),included:brokerCashAlreadyIncluded(fill)||fd.get('cash')==='included',
         completed:fd.get('completed')==='on',finalOrder:fd.get('finalOrder')==='on',
@@ -529,5 +539,5 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
   render();
   reload();
   void refreshMarket();
-  return {update(next,nextResearch,nextCategoryChange=categoryChange,nextAdd=addWatchlist,nextRemove=removeWatchlist){addWatchlist=nextAdd;removeWatchlist=nextRemove;state=next;research=nextResearch;categoryChange=nextCategoryChange;if(!draftDirty||state.privacyMode)render();},destroy(){clearInterval(marketTimer);globalThis.window?.removeEventListener('focus',refreshMarket);if(overview)overview.innerHTML='';chartDialog?.close();root.removeEventListener("click",onChartClick);alive=false;watchStop?.();root.removeEventListener('input',onDraftInput);root.removeEventListener('change',onDraftInput);root.innerHTML='';}};
+  return {update(next,nextResearch,nextCategoryChange=categoryChange,nextAdd=addWatchlist,nextRemove=removeWatchlist){addWatchlist=nextAdd;removeWatchlist=nextRemove;state=next;research=nextResearch;categoryChange=nextCategoryChange;if(!draftDirty||state.privacyMode)render();},destroy(){clearInterval(marketTimer);globalThis.window?.removeEventListener('focus',refreshMarket);if(overview)overview.innerHTML='';chartDialog?.close();root.removeEventListener("click",onChartClick);alive=false;watchStop?.();root.ownerDocument?.removeEventListener('cc-email-settings-mounted',renderEmailSettings);root.removeEventListener('input',onDraftInput);root.removeEventListener('change',onDraftInput);root.innerHTML='';}};
 }

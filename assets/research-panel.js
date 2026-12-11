@@ -155,6 +155,7 @@ export function createResearchComponents(React) {
     const [pastedReference, setPastedReference] = React.useState('');
     const [levelSource,setLevelSource]=React.useState(scope==='holdings'?'ak':'independent');
     const [copyPreview,setCopyPreview]=React.useState(null);
+    const [requestFeedback,setRequestFeedback]=React.useState({});
     const fromAk=levelSource==='ak';
     const importPending = React.useRef(false);
     const records = research?.records ?? {};
@@ -179,8 +180,18 @@ export function createResearchComponents(React) {
       catch {pending.current.delete(row.securityId); setError('Could not add this symbol to the watchlist. Please try again.');}
     };
     const request = async (row, methodFamily) => {
-      try {await research?.request?.(row, {force:true, ...(methodFamily ? {methodFamily} : {})}); setError('');}
-      catch {setError('Could not request research. Please try again.');}
+      if(!research?.request)return;
+      const symbol=row.symbol;
+      const feedback=value=>setRequestFeedback(current=>({...current,[symbol]:value}));
+      feedback({status:'saving'});
+      try {
+        const saved=await research.request(row, {force:true, ...(methodFamily ? {methodFamily} : {})});
+        if(!saved?.requestId || saved.requestError)throw Error(saved?.requestError||'The calculation request was not saved.');
+        feedback({status:'saved',requestId:saved.requestId});
+        setError('');
+      } catch (problem) {
+        feedback({status:'error',message:problem.message||'Could not request research. Please try again.'});
+      }
     };
     const importReference = async (text, clearPaste = false) => {
       if (importPending.current) return;
@@ -240,6 +251,20 @@ export function createResearchComponents(React) {
           h('thead', null, h('tr', null, ...columns.map(column=>h('th',{key:column.key,scope:'col','data-column':column.key},column.label)))),
           h('tbody', null, ...allRows.map(row => {
             const record = records[row.symbol];
+            const feedback=requestFeedback[row.symbol];
+            const saving=feedback?.status==='saving';
+            const parts=['iv','supports'].map(part=>record?.[part]?.processing);
+            const finished=feedback?.requestId===record?.requestId
+              && parts.every(part=>['completed','unavailable','unsupported','blocked','failed'].includes(part));
+            const running=feedback?.requestId===record?.requestId&&record?.workerAcknowledged;
+            const pending=record?.requestId&&record.phase!=='restored'&&parts.some(part=>['not_started','queued','processing'].includes(part));
+            const delayed=pending&&['iv','supports'].some(part=>workerDelayed(record,part,Date.now()));
+            const requestMessage=saving?'Submitting calculation request…':feedback?.status==='error'?feedback.message
+              :delayed?'Calculation saved. The research worker has not picked it up yet.'
+              :running||pending&&record.workerAcknowledged?'Calculation is running.'
+              :pending||feedback?.status==='saved'&&!finished?'Calculation queued. Results update when the worker finishes.'
+              :finished?'Calculation finished.':'';
+
             const metrics = getHoldingMetrics?.(row.symbol) || {};
             const held = holdings.find(item => !item.exited && item.ticker === row.symbol);
             const watched = watchlist.find(item => item.symbol === row.symbol);
@@ -272,11 +297,13 @@ export function createResearchComponents(React) {
               }),
               h('td', {key:'sl-status'},fromAk?akStatus('supports'):h(PartStatus,{record,part:'supports'})),
               h('td', {key:'research'}, h('select',{'aria-label':`IV method family for ${row.symbol}`,className:'research-method-select',
-                value:record?.methodFamilySource === 'user' ? record.methodFamily : 'auto', disabled:!research?.request,
+                value:record?.methodFamilySource === 'user' ? record.methodFamily : 'auto', disabled:!research?.request||saving,
                 onChange:event=>request(row,event.target.value)},
                 ...[['auto','Auto method'],['stock','Company DCF'],['bank','Bank'],['reit','REIT'],['fund','Fund / ETF']].map(([value,label])=>h('option',{key:value,value},label))),
-                h('button',{type:'button',className:'research-track',disabled:!research?.request,
-                onClick:()=>request(row)}, record?.requestId ? 'Recalculate' : 'Calculate'), h(ResearchDetails,{record}), research?.request?h(ValuationEditor,{record,row,research}):null,
+                h('button',{type:'button',className:'research-track',disabled:!research?.request||saving,
+                onClick:()=>request(row)}, saving?'Submitting…':record?.requestId ? 'Recalculate' : 'Calculate'),
+                requestMessage?h('p',{role:feedback?.status==='error'?'alert':'status',className:'research-part-status'},requestMessage):null,
+                h(ResearchDetails,{record}), research?.request?h(ValuationEditor,{record,row,research}):null,
                 fromAk&&scope==='watchlist'&&onApplyAkLevels&&record?.reference?.supports?.length?h('button',{type:'button',className:'research-track',
                   onClick:()=>setCopyPreview(row.symbol)},'Use AK SL in watchlist'):null,
                 fromAk&&copyPreview===row.symbol?h('div',{className:'research-details'},

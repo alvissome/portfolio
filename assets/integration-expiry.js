@@ -33,6 +33,10 @@ export function integrationExpiryStatus(input, now = new Date()) {
   });
 }
 
+function connectEmailAlertSettings(element) {
+  element?.dispatchEvent(new Event('cc-email-settings-mounted',{bubbles:true}));
+}
+
 export function createIntegrationExpirySettings(jsx) {
   return function IntegrationExpirySettings({value,onChange}) {
     const statuses = integrationExpiryStatus(value);
@@ -40,6 +44,7 @@ export function createIntegrationExpirySettings(jsx) {
       className:'space-y-4',
       'aria-label':'Integration expiry reminders',
       children:[
+        jsx.jsx('div',{ref:connectEmailAlertSettings,'data-cc-email-settings':'',className:'border-b border-gray-200 pb-4'}),
         jsx.jsx('p',{className:'text-sm text-gray-600',children:'Enter the dates shown by StocksCafe and IBKR. Reminders appear in the portfolio 14 days before expiry.'}),
         ...statuses.map(({id,label,date,warning}) => jsx.jsxs('div',{
           className:'space-y-1',
