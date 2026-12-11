@@ -37,6 +37,7 @@ export function parseFlexTrades(csv) {
     if (!validDate(date) || !row.ClientAccountID) throw Error('Invalid IBKR trade account or date.');
     trades.push({
       account:row.ClientAccountID, executionId:row.IBExecID, tradeId:row.TradeID,
+      orderReference:row.OrderReference ?? '',
       originalTradeId:originalTrade ? row.OrigTradeID : '', needsReview,
       detail:row.LevelOfDetail, transactionType:row.TransactionType, assetClass:row.AssetClass,
       listingExchange:row.ListingExchange, symbol:row.Symbol, currency:row.CurrencyPrimary,

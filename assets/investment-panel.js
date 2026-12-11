@@ -1,5 +1,5 @@
 import {activeWatchlist} from './active-watchlist.js';
-import {brokerStageChoices,previewBrokerStageFill,readBrokerFills} from './cc-broker-fills.js';
+import {brokerFillAlreadyRecorded,brokerStageChoices,previewBrokerStageFill,readBrokerFills} from './cc-broker-fills.js';
 import {openPriceChart} from './ticker-chart.js';
 import {researchProcessingLabel,researchComparisonLabel} from './research-panel.js?v=plan-research-20261115';
 import {redistributeBudget} from './budget-redistribution.js?v=redistribution-20261115';
@@ -11,8 +11,8 @@ import {recordPlanReview,companyDecisionText,NOTION_REVIEW_URL} from './investme
 import {planDraft,preferredPlanSymbol,entryDraft} from './investment-plan-defaults.js?v=redistribution-20261115';
 import {STRATEGY_CATEGORIES} from './strategy-categories.js?v=entry-sizing-20261114';
 import {fundingSignature,strategyFunding,createPurchasePlan,pricedFill,recordStageFill,reviewPurchasePlan} from './investment-strategy.js?v=stage-history-20261118';
-import {resolvedCompany,buildCommandCentre,addDecision,settleOrder} from './investment-command-centre.js?v=stage-history-20261118';
-import {renderCommandCentre,renderCommandOverview,renderPublicCommandCentre} from './investment-command-view.js?v=review-date-sort-20261123';
+import {resolvedCompany,buildCommandCentre,addDecision,settleOrder} from './investment-command-centre.js?v=scheduled-stage-sync-20261211';
+import {renderCommandCentre,renderCommandOverview,renderPublicCommandCentre} from './investment-command-view.js?v=scheduled-stage-sync-20261211';
 export {resolvedCompany} from './investment-command-centre.js?v=stage-history-20261118';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function revisitDate(date,months=1){
@@ -152,14 +152,16 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     const pending=rows.filter(e=>cashUseCanBeIncluded(e,state));
     return `<details data-section="cash-use" ${model.allowance.needsReconciliation?'open':''}><summary>CC cash used since import · ${show(model.allowance.spent)}</summary><p>These planning deductions do not post ledger transactions or change imported holdings/balances. Keep them until a new StocksCafe cash import reflects the spending.</p>${pending.length||model.allowance.needsReconciliation?`<form data-cash-reconcile><p>Reconcile against your latest StocksCafe cash import. Select only spending already included in that balance; unselected records carry forward.</p>${pending.map(e=>`<label><input type="checkbox" name="included" value="${esc(e.id)}"> ${esc(e.date)} · ${esc(e.symbol)} · ${show(e.amount)} is included in StocksCafe</label>`).join('')}<label><input type="checkbox" name="confirmed" required> I checked these against the imported StocksCafe cash balance.</label><button>Reconcile CC cash use</button></form>`:''}<div class="ic-support-table-wrap"><table><thead><tr><th>Date</th><th>Company</th><th>Cash used (SGD)</th></tr></thead><tbody>${rows.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.symbol)}</td><td>${show(e.amount)}</td></tr>`).join('')}</tbody></table></div></details>`;
   }
+  const brokerReview = () => (config.brokerSync?.review || [])
+    .filter(row=>!row.fill || !brokerFillAlreadyRecorded(config,row.fill));
   function renderBrokerFills(open){
     const available=(brokerFills||[]).map((fill,index)=>({fill,index,stages:brokerStageChoices(config,fill)}))
       .filter(row=>row.stages.length);
     const preview=brokerPreview;
-    const options=({fill,stages,index})=>{
+    const options=({fill,stages,index,scheduled=false})=>{
       const planned=config.plans[fill.symbol].plannedEntryKey;
       const pending=Object.values(config.decisions||{}).some(order=>order.status==='ordered'&&order.symbol===fill.symbol);
-      return `<form data-preview-broker-fill="${index}">
+      return `<form data-preview-broker-fill="${index}" ${scheduled?'data-scheduled-broker-fill':''}>
         <p><strong>${esc(fill.symbol)} · ${esc(fill.date)}</strong> · ${esc(fill.quantity)} shares at ${esc(money(fill.price,fill.currency))} · broker cash debit ${esc(money(fill.debit,fill.currency))}</p>
         <label>Stage<select name="stageId" required><option value="">Choose stage</option>${stages.map(stage=>`<option value="${esc(stage.id)}" ${stage.key===planned?'selected':''}>${esc(stage.key.toUpperCase())}</option>`).join('')}</select></label>
         <label>SGD per ${esc(fill.currency)}<input name="fx" type="number" min="0.000001" step="any" value="${esc(fill.fxRateToBase??'')}" required></label>
@@ -169,7 +171,24 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
         <button>Preview fill</button>
       </form>`;
     };
-    return `<details data-section="broker-fills" ${open?'open':''}><summary>IBKR fills</summary>
+    const reasons={
+      'unlinked-order':'No unique saved IBKR order reference.',
+      'stage-conflict':'Order, price, date or saved stage needs review.',
+      'partial-or-split':'Partial order or multiple executions. Confirm the complete broker order before settling it.',
+      'cash-cutoff':'The portfolio cash cutoff does not yet confirm this debit.',
+      'broker-evidence':'Broker execution evidence is incomplete, corrected or unsupported.',
+      'not-in-latest-report':'This execution was not confirmed in the latest report.'
+    };
+    const review=brokerReview();
+    const sync=config.brokerSync;
+    return `<details data-section="broker-fills" ${open||review.length?'open':''}><summary>IBKR fills${review.length?' · '+review.length+' to review':''}</summary>
+      ${sync?`<p class="ic-meta">Scheduled report through ${esc(sync.through)}.${sync.omitted?' '+esc(sync.omitted)+' additional items exceed the displayed review limit.':''}</p>`:''}
+      ${preview?'':review.map((row,index)=>{
+        const stages=row.actionable&&row.fill?brokerStageChoices(config,row.fill):[];
+        return `<section><p><strong>${esc(row.symbol)} · ${esc(row.date)}</strong> · ${esc(reasons[row.reason]||'Review required.')}
+          ${!stages.length&&row.fill?` ${esc(row.fill.quantity)} shares at ${esc(money(row.fill.price,row.fill.currency))} · broker cash debit ${esc(money(row.fill.debit,row.fill.currency))}`:''}</p>
+          ${stages.length?options({fill:row.fill,stages,index,scheduled:true}):''}</section>`;
+      }).join('')}
       <label>Load an IBKR Flex Trades CSV<input type="file" accept=".csv,text/csv" data-broker-file ${loaded?'':'disabled'}></label>
       ${preview?`<form data-save-broker-fill><p><strong>${esc(preview.fill.symbol)} ${esc(preview.result.stageKey.toUpperCase())}</strong> · ${esc(preview.fill.date)} · ${esc(preview.fill.quantity)} shares · broker cash debit ${esc(money(preview.fill.debit,preview.fill.currency))} · fees and tax ${esc(money(preview.fill.fees,preview.fill.currency))} · CC stage spend ${show(preview.result.execution.amount)} · planning cash deduction ${show(preview.result.allowanceDebit)} · stage ${preview.result.stageCompleted?'completed':'open'}</p>
         <p>IBKR account ending ${esc(preview.fill.account.slice(-4))} · execution ${esc(preview.fill.executionId)}</p>
@@ -378,7 +397,9 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
       await save(recordPlanReview(config,fresh,{id:crypto.randomUUID(),now:new Date().toISOString(),holding:funding.byCompany[symbol]??0,base:funding.base,shares:c.shares}));await clearRebalancing(symbol);delete draftEdits[symbol];
     });
     root.querySelectorAll('[data-preview-broker-fill]').forEach(form=>form.onsubmit=action(async(fd,form)=>{
-      const fill=brokerFills[Number(form.dataset.previewBrokerFill)];
+      const index=Number(form.dataset.previewBrokerFill);
+      const fill=form.hasAttribute('data-scheduled-broker-fill')?brokerReview()[index]?.fill:brokerFills?.[index];
+      if(!fill)throw Error('The broker report changed. Review the current execution list.');
       const options={stageId:fd.get('stageId'),fx:fd.get('fx'),included:fd.get('cash')==='included',
         completed:fd.get('completed')==='on',finalOrder:fd.get('finalOrder')==='on',
         now:new Date().toISOString(),today:today(),cashId:crypto.randomUUID()};
@@ -487,7 +508,7 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     root.querySelectorAll('[data-decision-form]').forEach(form=>form.onsubmit=action(async(fd,form)=>{
       const latest=buildCommandCentre(state,research,config,{today:today()});
       const row=latest.rows.find(r=>r.symbol===form.dataset.decisionForm);if(!row)throw Error('This company is no longer active. Reload the Command Centre.');
-      await save(addDecision(config,row,{kind:fd.get('kind'),amount:fd.get('amount'),until:fd.get('until'),note:fd.get('note'),id:crypto.randomUUID(),now:new Date().toISOString(),today:today()}));
+      await save(addDecision(config,row,{kind:fd.get('kind'),amount:fd.get('amount'),until:fd.get('until'),note:fd.get('note'),brokerOrderRef:fd.get('brokerOrderRef')??'',id:crypto.randomUUID(),now:new Date().toISOString(),today:today()}));
       notice=fd.get('kind')==='ordered'?'Pending order recorded and cash reserved. No broker order was sent.':'Decision saved. Changes to the company’s inputs will bring it back for review.';
     }));
     root.querySelectorAll('[data-cancel-order]').forEach(button=>button.onclick=async()=>{
