@@ -76,3 +76,27 @@ test('equal-price and equal-quantity executions for different broker identities 
   assert.equal(second.plans.EXAMPLE.stages[1].completed,true);
   assert.equal(Object.keys(second.cashUsage).length,2);
 });
+
+test('a split order already journalled as one manual fill is not offered for another stage',()=>{
+  const parts=[
+    row.replace(',10,125,-1250,0,-1,USD,-1251,',',4,125,-500,0,-1,USD,-501,'),
+    row.replace(',10,125,-1250,0,-1,USD,-1251,',',6,125,-750,0,0,USD,-750,').replace('exec.1','exec.2')
+  ];
+  const report=[header+',IBOrderID',...parts.map(part=>part+',broker-1')].join('\n');
+  const manual={...stage,completed:true,spent:1626.3,fills:[{date:'2026-12-09',currency:'USD',quantity:10,price:125}]};
+  const later={...stage,id:'stage-5',key:'s5'};
+  const strategyWithManual={...strategy,decisions:{},plans:{EXAMPLE:{...strategy.plans.EXAMPLE,stages:[manual,later]}}};
+  const next=plan({csv:report,history:{...history,settings:{...history.settings,investmentStrategy:strategyWithManual}}});
+  assert.deepEqual(next.brokerSync.review,[]);
+  assert.equal(next.plans.EXAMPLE.stages[1].spent,0);
+  assert.equal(next.cashUsage,undefined);
+});
+
+test('incomplete or unidentifiable split orders remain in review',()=>{
+  const part=row.replace(',10,125,-1250,0,-1,USD,-1251,',',4,125,-500,0,-1,USD,-501,').replace(/entry-1$/,'');
+  const manual={...stage,completed:true,spent:1626.3,fills:[{date:'2026-12-09',currency:'USD',quantity:10,price:125}]};
+  const later={...stage,id:'stage-5',key:'s5'};
+  const strategyWithManual={...strategy,decisions:{},plans:{EXAMPLE:{...strategy.plans.EXAMPLE,stages:[manual,later]}}};
+  const next=plan({csv:header+'\n'+part,history:{...history,settings:{...history.settings,investmentStrategy:strategyWithManual}}});
+  assert.equal(next.brokerSync.review[0].reason,'unlinked-order');
+});

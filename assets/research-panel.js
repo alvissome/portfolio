@@ -153,7 +153,7 @@ export function createResearchComponents(React) {
     const [importBusy, setImportBusy] = React.useState(false);
     const [importMessage, setImportMessage] = React.useState('');
     const [pastedReference, setPastedReference] = React.useState('');
-    const [levelSource,setLevelSource]=React.useState('independent');
+    const [levelSource,setLevelSource]=React.useState(scope==='holdings'?'ak':'independent');
     const [copyPreview,setCopyPreview]=React.useState(null);
     const fromAk=levelSource==='ak';
     const importPending = React.useRef(false);
