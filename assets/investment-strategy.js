@@ -35,7 +35,7 @@ export function strategyFunding(state,settings={}, {displayOnly=false}={}) {
   const committed=broker+bank;
   const base=invested+committed-liabilities;
   if(base<=0)throw Error('The strategy portfolio base must be positive.');
-  return {issues,complete:!Object.values(byCompany).some(v=>v===null),invested,broker,bank,committed,liabilities,pending,base,available:Math.max(0,committed-liabilities-pending),byCompany,confirmed:settings.confirmed===true&&settings.basisSignature===fundingSignature(state)};
+  return {issues,complete:!Object.values(byCompany).some(v=>v===null),invested,broker,bank,committed,liabilities,pending,base,available:Math.max(0,committed-liabilities-pending),byCompany};
 }
 export function purchaseSchedule(category,levels,selectivePercents) {
   if(!Object.hasOwn(STRATEGY_CATEGORIES,category))throw Error('Choose a buying category in Holdings or Watchlist first.');
@@ -111,7 +111,6 @@ export function previewPurchase(plan,funding,{close,fx,iv,reviewDate,today,lotSi
   const pending=reasons=>({status:'review',amount:null,reasons});
   const reasons=[];
   if(!Object.hasOwn(STRATEGY_CATEGORIES,category)||plan.category!==category||plan.ruleVersion!==RULE_VERSION)reasons.push('Buying category changed or is unassigned; review this plan.');
-  if(!funding.confirmed)reasons.push('Confirm committed cash, liabilities and pending orders.');
   if(priceStale)reasons.push('Sync the current quote.');
   if(levelsChanged)reasons.push('Support levels changed; review this saved plan.');
   if(!(close>0))reasons.push('Current closing price is missing.');

@@ -53,7 +53,6 @@ test('actual fills persist, cannot reset a completed stage or reduce actual spen
 });
 test('pending inputs, stale IV, unresolved changes and missing FX withhold amounts',()=>{
  for(const o of [{priceStale:true},{iv:160},{today:'2026-12-15'},{today:'2026-11-12'},{fx:null},{levelsChanged:true}])assert.equal(preview(plan(),fund(),o).amount,null);
- assert.equal(preview(plan(),{...fund(),confirmed:false}).amount,null);
  assert.equal(preview(plan(),fund(),{close:150}).status,'paused');
  assert.equal(preview(plan(),fund(),{close:125}).status,'hold');
 });
@@ -77,11 +76,13 @@ test('strategy plans and stage fills survive dashboard-wide backup and restore',
  assert.deepEqual(readDashboardBackup(backup).performance.settings.investmentStrategy,strategy);
 });
 
-test('cash or quantity changes invalidate funding confirmation without price noise',()=>{
- const settings={confirmed:true,basisSignature:fundingSignature(state)};
- assert.equal(strategyFunding(state,settings).confirmed,true);
- assert.equal(strategyFunding({...state,cash:{...state.cash,brokers:1000}},settings).confirmed,false);
- assert.equal(strategyFunding({...state,priceCache:{GOOGL:{close:110}}},settings).confirmed,true);
+test('saved bank and broker cash update funding immediately even with a legacy confirmation',()=>{
+ const settings={confirmed:false,basisSignature:fundingSignature(state),pending:1700,liabilities:200};
+ const first=strategyFunding(state,settings);
+ assert.equal(first.available,53100);
+ const reduced={...state,cash:{...state.cash,growth:23000}};
+ assert.equal(strategyFunding(reduced,settings).available,46100);
+ assert.equal(strategyFunding(reduced,settings).invested,first.invested);
 });
 
 test('CSPX stays review-only until an explicit ETF rule is defined',()=>{

@@ -10,8 +10,8 @@ import {money,amount,quantityText} from './investment-format.js?v=compact-price-
 import {recordPlanReview,companyDecisionText,NOTION_REVIEW_URL} from './investment-review.js?v=hold-support-20261118';
 import {planDraft,preferredPlanSymbol,entryDraft} from './investment-plan-defaults.js?v=redistribution-20261115';
 import {STRATEGY_CATEGORIES} from './strategy-categories.js?v=entry-sizing-20261114';
-import {fundingSignature,strategyFunding,createPurchasePlan,pricedFill,recordStageFill,reviewPurchasePlan} from './investment-strategy.js?v=stage-history-20261118';
-import {resolvedCompany,buildCommandCentre,addDecision,settleOrder} from './investment-command-centre.js?v=scheduled-stage-sync-20261211';
+import {strategyFunding,createPurchasePlan,pricedFill,recordStageFill,reviewPurchasePlan} from './investment-strategy.js?v=use-saved-funding-20261211';
+import {resolvedCompany,buildCommandCentre,addDecision,settleOrder} from './investment-command-centre.js?v=use-saved-funding-20261211';
 import {renderCommandCentre,renderCommandOverview,renderPublicCommandCentre} from './investment-command-view.js?v=scheduled-stage-sync-20261211';
 export {resolvedCompany} from './investment-command-centre.js?v=stage-history-20261118';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -184,6 +184,16 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     const pending=rows.filter(e=>cashUseCanBeIncluded(e,state));
     return `<details data-section="cash-use" ${model.allowance.needsReconciliation?'open':''}><summary>CC cash used since import · ${show(model.allowance.spent)}</summary><p>These planning deductions do not post ledger transactions or change imported holdings/balances. Keep them until a new StocksCafe cash import reflects the spending.</p>${pending.length||model.allowance.needsReconciliation?`<form data-cash-reconcile><p>Reconcile against your latest StocksCafe cash import. Select only spending already included in that balance; unselected records carry forward.</p>${pending.map(e=>`<label><input type="checkbox" name="included" value="${esc(e.id)}"> ${esc(e.date)} · ${esc(e.symbol)} · ${show(e.amount)} is included in StocksCafe</label>`).join('')}<label><input type="checkbox" name="confirmed" required> I checked these against the imported StocksCafe cash balance.</label><button>Reconcile CC cash use</button></form>`:''}<div class="ic-support-table-wrap"><table><thead><tr><th>Date</th><th>Company</th><th>Cash used (SGD)</th></tr></thead><tbody>${rows.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.symbol)}</td><td>${show(e.amount)}</td></tr>`).join('')}</tbody></table></div></details>`;
   }
+  function renderCashAdjustments(open,legacyReview){
+    return `<details data-section="cash-adjustments" ${open||legacyReview?'open':''}><summary>Cash adjustments</summary>
+      <form data-funding>
+        ${field('liabilities','Related liabilities (SGD)',config.funding.liabilities??0,'type="number" min="0" step="0.01" required')}
+        ${field('pending','Other unavailable cash (SGD)',config.funding.pending??0,'type="number" min="0" step="0.01" required')}
+        <p class="ic-meta">Only include amounts outside Command Centre reservations and recorded spending. Adjust bank cash set aside in Settings.</p>
+        ${legacyReview?'<label><input type="checkbox" name="legacyReviewed" required> I checked earlier Command Centre fills and included any spending still missing from broker cash.</label>':''}
+        <button ${!loaded?'disabled':''}>Save cash adjustments</button>
+      </form></details>`;
+  }
   const brokerReview = () => (config.brokerSync?.review || [])
     .filter(row=>!row.fill || !brokerFillAlreadyRecorded(config,row.fill));
   const brokerCashAlreadyIncluded = fill => !!config.brokerSync?.cashThrough
@@ -250,15 +260,15 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     root.innerHTML=`<div class="ic-title"><div><h2>Investment Command Centre</h2><p>Your next investment decisions, using current holdings and the watchlist.</p></div></div>
       <details data-section="strategy-rules" ${open.has('strategy-rules')?'open':''}><summary>Strategy rules</summary><p>Anchor: equal nibbles at every approved support. Core: 1.5% + 1.5% + up to 3% at the deepest three (6% ceiling). Selective: reassess 2–4% per eligible entry at the deepest two (4% company ceiling); buy less or skip when cash or alternatives warrant it. Anchor ceiling: 10%.</p></details>
       ${!loaded?'<p>Loading saved plans and decisions… <button type="button" data-retry-cloud>Retry</button></p>':''}${error?`<p class="pf-error" role="alert">${esc(error)}</p>`:''}${notice?`<p role="status">${esc(notice)}</p>`:''}
-      ${fundingError?`<p class="pf-error">${esc(fundingError)} Known values remain visible below; purchase amounts require refreshed inputs.</p>`:''}${funding?`<details data-section="funding-breakdown" ${open.has('funding-breakdown')?'open':''}><summary>Portfolio and cash basis</summary><p>${funding.complete?'Strategy base':'Known portfolio subtotal (incomplete)'} <strong>${show(funding.base)}</strong> · holdings ${show(funding.invested)} + broker cash ${show(funding.broker)} + bank set aside ${show(funding.bank)} − liabilities ${show(funding.liabilities)}. CC cash used since import: ${show(model.allowance.spent)}. Pending order reservations: ${show(model.reserved)}. Available for other buys: <strong>${show(funding.available)}</strong>.</p></details>`:''}
+      ${fundingError?`<p class="pf-error">${esc(fundingError)}</p>`:''}
+      <details data-section="funding-breakdown" ${open.has('funding-breakdown')||model.allowance.legacyReviewRequired?'open':''}><summary>Portfolio and cash basis</summary>
+        ${funding?`<p>${funding.complete?'Strategy base':'Known portfolio subtotal (incomplete)'} <strong>${show(funding.base)}</strong> · holdings ${show(funding.invested)} + broker cash ${show(funding.broker)} + bank set aside ${show(funding.bank)} − liabilities ${show(funding.liabilities)}. CC spending since import: ${show(model.allowance.spent)}. Pending order reservations: ${show(model.reserved)}. Other unavailable cash: ${show(config.funding.pending??0)}. Available for other buys: <strong>${show(funding.available)}</strong>.</p>`:''}
+        ${renderCashAdjustments(open.has('cash-adjustments'),model.allowance.legacyReviewRequired)}
+      </details>
       ${model.incompleteSales?'<p class="ic-meta">Some planned sales lack FX and are excluded from potential cash.</p>':''}
       ${renderCommandCentre(model,{show,today:today(),filter,categoryFilter,categorySort,actionFilter,expandedSymbol:expandedDecision,marketContext,includeOverview:!overview})}
       ${renderBrokerFills(open.has('broker-fills')||!!brokerPreview)}
       ${renderCashAllowance(model)}
-      <details data-section="funding" ${open.has('funding')||model.allowance.legacyReviewRequired?'open':''}><summary>Confirm strategy funding</summary>
-        <form data-funding>${field('liabilities','Related liabilities (SGD)',config.funding.liabilities??0,'type="number" min="0" step="0.01" required')}${field('pending','Other unavailable cash: external orders or unrecorded spending (SGD)',config.funding.pending??0,'type="number" min="0" step="0.01" required')}
-        <label><input type="checkbox" name="confirmed" ${config.funding.confirmed?'checked':''} required> I reviewed holdings and FX. All recorded broker cash and bank set-aside cash are committed to this strategy; liabilities and pending orders above are current.</label><button ${!loaded?'disabled':''}>Save funding confirmation</button></form>
-        <p>Enter only amounts not already tracked in CC. New fill cash use stays deducted until you reconcile it against a StocksCafe import. Earlier history-only fills are not charged retrospectively. CPF/SRS are excluded. Pending orders reduce available cash, not the portfolio base. Refresh this confirmation when commitments change. Bank cash may need transferring before an order can be funded.</p></details>
       <details data-section="plan" ${open.has('plan')?'open':''}><summary>Create or review a company plan</summary>
         <form data-plan class="ic-compact-plan">
         <label>Company<select name="symbol">${symbols.map(s=>`<option value="${esc(s)}" ${s===selectedSymbol?'selected':''}>${esc(s)}</option>`).join('')}</select></label>
@@ -382,8 +392,11 @@ export function mountInvestmentPanel(root,{overview,state:initial,research:initi
     root.querySelectorAll('[data-card-category]').forEach(select=>select.onchange=async()=>{error='';try{await categoryChange?.(select.dataset.cardCategory,select.value);}catch(e){error=e.message;}render();});
     root.querySelectorAll('[data-decision-column]').forEach(input=>input.onchange=async()=>{error='';try{await save({...config,decisionColumns:{...state.watchlistColumnVisibility,...config.decisionColumns,[input.dataset.decisionColumn]:input.checked}});}catch(e){error=e.message;}render();});
     root.querySelector('[data-funding]').onsubmit=action(async fd=>{
-      const next={...config,cashTrackingVersion:1,funding:{liabilities:Number(fd.get('liabilities')),pending:Number(fd.get('pending')),confirmed:fd.get('confirmed')==='on',confirmedAt:new Date().toISOString(),basisSignature:fundingSignature(state)}};
-      strategyFunding(state,next.funding);await save(next);
+      if(model.allowance.legacyReviewRequired&&fd.get('legacyReviewed')!=='on')throw Error('Review the earlier fill history before saving cash adjustments.');
+      const funding={liabilities:Number(fd.get('liabilities')),pending:Number(fd.get('pending'))};
+      strategyFunding(state,funding,{displayOnly:true});
+      await save({...config,funding,...(model.allowance.legacyReviewRequired?{cashTrackingVersion:1}:{})});
+      notice='Cash adjustments saved.';
     });
     root.querySelector('[data-plan]').onsubmit=action(async fd=>{
       if(fd.get('action')==='buy'&&(!funding||!funding.complete))throw Error(fundingError||'Complete the missing holding valuations before approving a plan.');
