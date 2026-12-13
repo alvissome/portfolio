@@ -1,7 +1,7 @@
 name: Personal portfolio source audit
 on:
   schedule:
-    - cron: '10 22 * * *' # 06:10 Singapore the following day
+    - cron: '10 22 * * 0-4' # 06:10 Singapore, Monday–Friday
   workflow_dispatch:
     inputs:
       source:
@@ -32,6 +32,7 @@ jobs:
         with:
           node-version: '22'
       - name: Verify personal report access
+        id: report_access
         run: node .github/scripts/portfolio-sync/audit.mjs --source "$AUDIT_SOURCE"
         env:
           AUDIT_SOURCE: ${{ env.SOURCE_MODE == 'scheduled-dashboard' && 'dashboard-continuity' || env.SOURCE_MODE }}
@@ -55,6 +56,7 @@ jobs:
           STOCKSCAFE_MCP_READ_TOKEN: ${{ secrets.STOCKSCAFE_MCP_READ_TOKEN }}
           IBKR_FLEX_TOKEN: ${{ secrets.IBKR_FLEX_TOKEN }}
           CC_STAGE_SYNC: 'true'
+          IBKR_BROKER_REPORT_DATE: ${{ steps.report_access.outputs.broker_report_date }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           CC_STAGE_OWNER_UID: ${{ vars.PORTFOLIO_ALERT_UID || vars.NOTION_PORTFOLIO_UID }}
