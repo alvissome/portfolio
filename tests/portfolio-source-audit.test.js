@@ -5,6 +5,19 @@ import {retrieveFlex,retrieveFlexTrades} from '../.github/scripts/portfolio-sync
 import {connectStocksCafe} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
 import {compareAccountExports} from '../.github/scripts/portfolio-sync/compare.mjs';
 import {reconcileExecutions} from '../.github/scripts/portfolio-sync/reconcile.mjs';
+import {scheduledTradeCutoff} from '../.github/scripts/portfolio-sync/trading-day.mjs';
+
+test('scheduled trade cutoff uses the broker date and skips US equity closures',()=>{
+  const monday=new Date('2026-12-13T22:10:00Z');
+  assert.equal(scheduledTradeCutoff('2026-12-13',monday),'2026-12-11');
+  assert.equal(scheduledTradeCutoff('2026-12-11',monday),'2026-12-11');
+  assert.equal(scheduledTradeCutoff('2026-12-25',new Date('2026-12-27T22:10:00Z')),'2026-12-24');
+  assert.equal(scheduledTradeCutoff('2027-03-26',new Date('2027-03-28T22:10:00Z')),'2027-03-25');
+  assert.equal(scheduledTradeCutoff('2027-11-26',new Date('2027-11-28T22:10:00Z')),'2027-11-26');
+  assert.equal(scheduledTradeCutoff('2026-12-11',new Date('2026-12-14T22:10:00Z')),'2026-12-11');
+  assert.throws(()=>scheduledTradeCutoff(undefined,monday),/unavailable/);
+  assert.throws(()=>scheduledTradeCutoff('2026-12-14',monday),/future/);
+});
 
 const ack='<FlexStatementResponse><Status>Success</Status><ReferenceCode>123</ReferenceCode><Url>https://example.invalid</Url></FlexStatementResponse>';
 const error=code=>`<FlexStatementResponse><Status>Fail</Status><ErrorCode>${code}</ErrorCode><ErrorMessage>private</ErrorMessage></FlexStatementResponse>`;

@@ -1,7 +1,7 @@
 import {previewBrokerDashboard} from './broker-dashboard.mjs';
 import {parseFlexSnapshot} from './reconcile-snapshots.mjs';
 import {reconcileNativeCash} from './native-cash.mjs';
-import {readFile,writeFile} from 'node:fs/promises';
+import {appendFile,readFile,writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {dashboardRefreshReadiness} from './dashboard-readiness.mjs';
 import {auditDashboardHoldings,previewDashboardRefresh,readDashboardHoldingsBaseline,reconcileDashboardHoldings} from './dashboard-audit.mjs';
@@ -10,6 +10,7 @@ import {previewPilotTrade} from './pilot-preview.mjs';
 import {retrieveFlex,retrieveFlexTrades} from './flex.mjs';
 import {inspectStocksCafeTransactions,readStocksCafePilotTrades} from './stockscafe-transactions.mjs';
 import {compareLiveTradeEvidence,inspectFlexTradeReport,validDate} from './trade-dry-run.mjs';
+import {scheduledTradeCutoff} from './trading-day.mjs';
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
 import {describeStocksCafeScope,inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from './coverage.mjs';
 
@@ -91,6 +92,9 @@ async function main() {
           const snapshot=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_QUERY_ID});
           if (snapshot.format!=='csv') throw Error('The broker dashboard check requires a Flex CSV.');
           broker=parseFlexSnapshot(snapshot.body);
+          if (process.env.GITHUB_OUTPUT) {
+            await appendFile(process.env.GITHUB_OUTPUT,`broker_report_date=${broker.asOf??''}\n`);
+          }
           stage='StocksCafe scoped holdings';
           const capturedOn=singaporeCaptureDate();
           const holdingsCsv=await readDashboardHoldingsBaseline(client,tools,labels,capturedOn);
@@ -134,8 +138,13 @@ async function main() {
       if (values.source==='trade-reconcile') {
         const today=Date.now();
         const from=(privatePreview ? ledger?.window?.from : values.from??new Date(today-45*86_400_000).toISOString().slice(0,10));
-        const to=values.to??new Date(today-86_400_000).toISOString().slice(0,10);
+        const to=values.to??(process.env.CC_STAGE_SYNC==='true' && process.env.GITHUB_ACTIONS
+          ? scheduledTradeCutoff(process.env.IBKR_BROKER_REPORT_DATE,new Date(today))
+          : new Date(today-86_400_000).toISOString().slice(0,10));
         if (!validDate(from) || !validDate(to) || from>to) throw Error('Invalid trade comparison window.');
+        if (process.env.CC_STAGE_SYNC==='true' && process.env.GITHUB_ACTIONS) {
+          console.log(`Scheduled IBKR trade cutoff: ${to}.`);
+        }
         const syncStages=process.env.CC_STAGE_SYNC==='true' && !privatePreview;
         const report=await retrieveFlexTrades({
           token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_TRADES_QUERY_ID,from,to,
@@ -235,6 +244,7 @@ async function main() {
 main().catch(error=>{
   // Never surface provider payloads, response URLs, account records or CLI arguments.
   const safe=/^(StocksCafe (?:initialize|notifications\/initialized|tools\/(?:list|call)) (?:failed \((?:HTTP \d{3})\)\.|failed at the MCP layer\.|returned an unreadable response or connection failure\.)|Flex (?:SendRequest|GetStatement) failed \((?:\d{4}|HTTP \d{3}|network)\)\.|Set (?:STOCKSCAFE_MCP_READ_TOKEN|IBKR_FLEX_TOKEN and IBKR_FLEX_QUERY_ID) securely\.)$/;
-  console.error(safe.test(error?.message) ? error.message : 'Portfolio source audit failed. Check the source, connection, or audit arguments.');
+  const cutoffErrors=['IBKR report date is unavailable or in the future.','NYSE holiday calendar needs updating.'];
+  console.error(safe.test(error?.message) || cutoffErrors.includes(error?.message) ? error.message : 'Portfolio source audit failed. Check the source, connection, or audit arguments.');
   process.exitCode=1;
 });
