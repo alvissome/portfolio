@@ -7,7 +7,7 @@ import {dashboardRefreshReadiness} from './dashboard-readiness.mjs';
 import {auditDashboardHoldings,previewDashboardRefresh,readDashboardHoldingsBaseline,reconcileDashboardHoldings} from './dashboard-audit.mjs';
 import {describePilotCreate} from './stockscafe-create-pilot.mjs';
 import {previewPilotTrade} from './pilot-preview.mjs';
-import {retrieveFlex} from './flex.mjs';
+import {retrieveFlex,retrieveFlexTrades} from './flex.mjs';
 import {inspectStocksCafeTransactions,readStocksCafePilotTrades} from './stockscafe-transactions.mjs';
 import {compareLiveTradeEvidence,inspectFlexTradeReport,validDate} from './trade-dry-run.mjs';
 import {connectStocksCafe,readTools} from './stockscafe.mjs';
@@ -136,11 +136,16 @@ async function main() {
         const from=(privatePreview ? ledger?.window?.from : values.from??new Date(today-45*86_400_000).toISOString().slice(0,10));
         const to=values.to??new Date(today-86_400_000).toISOString().slice(0,10);
         if (!validDate(from) || !validDate(to) || from>to) throw Error('Invalid trade comparison window.');
-        const report=await retrieveFlex({token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_TRADES_QUERY_ID,from,to});
+        const syncStages=process.env.CC_STAGE_SYNC==='true' && !privatePreview;
+        const report=await retrieveFlexTrades({
+          token:process.env.IBKR_FLEX_TOKEN,queryId:process.env.IBKR_FLEX_TRADES_QUERY_ID,from,to,
+          lookbackOnUnavailable:!syncStages && !privatePreview && values.from===undefined && values.to===undefined
+        });
         if (report.format!=='csv') throw Error('Trade reconciliation requires a Flex CSV.');
         console.log('Live trade reconciliation: IBKR Flex CSV retrieved.');
+        if (report.usedLookback) console.log('Live trade reconciliation: IBKR used the rolling 45-day lookback.');
         let stageSyncFailed=false;
-        if (process.env.CC_STAGE_SYNC==='true' && !privatePreview) {
+        if (syncStages) {
           try {
             const {syncPersonalStages}=await import('./run-cc-stage-sync.mjs');
             await syncPersonalStages({csv:report.body,from,through:to,now:new Date(today).toISOString()});

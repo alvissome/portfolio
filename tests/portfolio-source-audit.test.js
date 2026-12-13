@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describeStocksCafeScope,inspectFlexCsv,inspectStocksCafeResults,inspectStocksCafePortfolioCoverage} from '../.github/scripts/portfolio-sync/coverage.mjs';
 import test from 'node:test';
-import {retrieveFlex} from '../.github/scripts/portfolio-sync/flex.mjs';
+import {retrieveFlex,retrieveFlexTrades} from '../.github/scripts/portfolio-sync/flex.mjs';
 import {connectStocksCafe} from '../.github/scripts/portfolio-sync/stockscafe.mjs';
 import {compareAccountExports} from '../.github/scripts/portfolio-sync/compare.mjs';
 import {reconcileExecutions} from '../.github/scripts/portfolio-sync/reconcile.mjs';
@@ -40,6 +40,24 @@ test('Flex lookback applies only to SendRequest and excludes explicit dates',asy
   assert.equal(urls[1].searchParams.has('p'),false);
   await assert.rejects(retrieveFlex({...base,days:45,from:'2026-10-01',to:'2026-10-31',
     fetcher:()=>assert.fail()}),/Invalid Flex lookback/);
+});
+
+test('Flex uses the lookback after an unavailable dated request only when enabled',async()=>{
+  const requests=[];
+  const csv='Col1,Col2\nfield,value';
+  const options={token:'12345',queryId:'98765',from:'2026-10-29',to:'2026-12-12',sleep:async()=>{},
+    fetcher:async url=>{
+      requests.push(url.searchParams);
+      return new Response(url.pathname.endsWith('GetStatement') ? csv : url.searchParams.has('p') ? ack : error('1001'));
+    }};
+  await assert.rejects(retrieveFlexTrades(options),{message:'Flex SendRequest failed (1001).'});
+  assert.ok(requests.every(params=>params.get('td')==='20261212'));
+  requests.length=0;
+  assert.deepEqual(await retrieveFlexTrades({...options,lookbackOnUnavailable:true}),
+    {format:'csv',body:csv,usedLookback:true});
+  assert.equal(requests[7].get('p'),'45');
+  assert.equal(requests[7].has('fd'),false);
+  assert.equal(requests[7].has('td'),false);
 });
 
 test('Flex stops on invalid credentials or exhausted throttling and suppresses provider details',async()=>{
