@@ -17,6 +17,16 @@ function dateParameter(value) {
   return value.replaceAll('-', '');
 }
 
+export async function retrieveFlexTrades({from,to,lookbackOnUnavailable=false,...options}) {
+  try {
+    return await retrieveFlex({...options,from,to});
+  } catch (error) {
+    if (!lookbackOnUnavailable || error.message!=='Flex SendRequest failed (1001).') throw error;
+    const report=await retrieveFlex({...options,days:45});
+    return {...report,usedLookback:true};
+  }
+}
+
 export async function retrieveFlex({token, queryId, from, to, days, fetcher=fetch, sleep=delay}) {
   if (typeof token !== 'string' || !/^\d+$/.test(token) || typeof queryId !== 'string' || !/^\d+$/.test(queryId)) {
     throw Error('Set IBKR_FLEX_TOKEN and IBKR_FLEX_QUERY_ID securely.');
