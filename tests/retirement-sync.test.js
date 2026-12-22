@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readRetirementDraft} from '../.github/scripts/portfolio-sync/retirement-source.mjs';
-import {confirmRetirementReview,planRetirementReview,retirementReviewPending} from '../assets/retirement-sync.js';
+import {confirmRetirementReview,planRetirementReview,retirementReviewPending,retirementMovements,planRetirementConfirmation} from '../assets/retirement-sync.js';
 
 const scopes=[{id:'srs',name:'CPF-SRS'},{id:'cpf',name:'CPF-IS'}];
 const schema={inputSchema:{properties:{labelId:{type:'string'}}}};
@@ -68,4 +68,26 @@ test('automatic review opens once per preview with differences or validation iss
   assert.equal(retirementReviewPending({capturedAt,accounts:[{changes:[],previousCash:1,cash:1}]},null),false);
   assert.equal(retirementReviewPending({capturedAt,accounts:[{issue:'Missing balance'}]},null),true);
   assert.equal(retirementReviewPending({accounts:[],message:'Preview expired'},null),false);
+});
+
+import {todaySG} from '../assets/performance-core.js';
+
+test('reconciliation snapshots only selected retirement accounts and reviews boundary movements',async()=>{
+  const draft=await readRetirementDraft(mock());
+  const review=planRetirementReview(draft,state);
+  const date=todaySG();
+  const history={flows:{
+    deposit:{id:'deposit',account:'srs',date,kind:'contribution',total:42},
+    purchase:{id:'purchase',account:'srs',date,kind:'buy',total:0},
+    cpf:{id:'cpf',account:'cpf',date,kind:'withdrawal',total:-30}
+  }};
+  assert.deepEqual(retirementMovements(history,'srs',date).flows.map(row=>row.id),['deposit']);
+  const {next,performance}=planRetirementConfirmation(history,state,[review.accounts[0].file],date);
+  assert.equal(next.cash.srs,0);
+  assert.equal(next.cash.cpfIs,18);
+  assert.equal(next.cash.brokers,99);
+  assert.deepEqual(Object.keys(performance.snapshots[date].accounts),['srs']);
+  assert.equal(performance.snapshots[date].accounts.srs.invested,120);
+  assert.equal(performance.settings.capture.srs.needsReconciliation,false);
+  assert.equal(performance.flows,undefined);
 });
