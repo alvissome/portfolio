@@ -1,4 +1,5 @@
 import {ACCOUNT_TYPES,ACCOUNT_NAMES,parseAccountFile,planAccountImports} from './account-portfolio.js';
+import {confirmationSnapshot,todaySG} from './performance-core.js';
 
 const cashField={srs:'srs',cpf:'cpfIs'};
 const metrics=['shares','currency','average_cost','bDiv'];
@@ -56,11 +57,37 @@ export function confirmRetirementReview({review,latest,current,saved,selected}) 
   return files;
 }
 
-export function showRetirementReview(review,privacy) {
+export function retirementMovements(history,account,date=todaySG()) {
+  const start=history.settings?.capture?.[account]?.reconciledOn;
+  const flows=Object.values(history.flows??{}).filter(row=>!row.voided&&row.account===account
+    && row.date<=date&&(!start||row.date>=start)&&Number(row.total)!==0)
+    .sort((a,b)=>a.date.localeCompare(b.date)||String(a.id).localeCompare(String(b.id)));
+  return {start,flows};
+}
+
+export function planRetirementConfirmation(history,state,files,date=todaySG()) {
+  const {patch}=planAccountImports(state,files);
+  const next={...state,...patch};
+  const accounts={},settings={dailyEnabled:true,checks:{},capture:{}},coverage={};
+  for(const {account} of files){
+    const {start}=retirementMovements(history,account,date);
+    const prior=history.coverage?.[account]?.broker??history.coverage?.[account]?.total;
+    const continuous=start&&prior&&prior.start<=start&&prior.end>=start;
+    const options=continuous?{start:prior.start,basis:'broker'}:!prior?{start:start??date,basis:'broker'}:null;
+    const result=confirmationSnapshot(history,next,{account,date,cash:next.cash[cashField[account]],coverage:options});
+    Object.assign(accounts,result.snapshots[date].accounts);
+    Object.assign(settings.checks,result.settings.checks);
+    Object.assign(settings.capture,result.settings.capture);
+    Object.assign(coverage,result.coverage);
+  }
+  return {next,performance:{snapshots:{[date]:{accounts,recordedAt:new Date().toISOString()}},settings,...(Object.keys(coverage).length?{coverage}:{})}};
+}
+
+export function showRetirementReview(review,privacy,{history,commit,signal,onMoneyMovements}) {
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog');
     dialog.className='sc-cash-dialog';
-    dialog.innerHTML='<form><h2>Review StocksCafe retirement sync</h2><p data-status></p><div data-accounts></div><div class="sc-cash-actions"><button type="button">Close</button><button type="submit" disabled>Apply selected accounts</button></div></form>';
+    dialog.innerHTML='<form><h2>Review StocksCafe retirement sync</h2><p data-status></p><div data-accounts></div><div data-movements hidden></div><p role="alert"></p><div class="sc-cash-actions"><button type="button" data-close>Close</button><button type="button" data-money hidden>Record a missing movement</button><button type="submit" disabled>Review money movements</button></div></form>';
     const form=dialog.querySelector('form'), accounts=dialog.querySelector('[data-accounts]');
     const submit=form.querySelector('[type=submit]');
     dialog.querySelector('[data-status]').textContent=review.message??'StocksCafe data checked '+new Date(review.capturedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'})+'. Compare proposed balances with your account records before applying.';
@@ -94,11 +121,55 @@ export function showRetirementReview(review,privacy) {
       }
       accounts.append(field);
     }
-    form.onchange=()=>{submit.disabled=!form.querySelector('input:checked');};
-    const finish=value=>{dialog.close();dialog.remove();resolve(value);};
-    form.onsubmit=event=>{event.preventDefault();finish(new FormData(form).getAll('account'));};
-    form.querySelector('[type=button]').onclick=()=>finish([]);
-    dialog.oncancel=event=>{event.preventDefault();finish([]);};
+    const movements=dialog.querySelector('[data-movements]'), money=dialog.querySelector('[data-money]');
+    const warning=dialog.querySelector('[role=alert]');
+    let selected=null,saving=false,closed=false;
+    form.onchange=()=>{submit.disabled=saving||(selected?!form.elements.attest.checked:!accounts.querySelector('input:checked'));};
+    const finish=value=>{
+      if(closed)return;closed=true;
+      signal?.removeEventListener('abort',cancel);
+      dialog.close();dialog.remove();resolve(value);
+    };
+    const cancel=()=>finish(false);
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(saving)return;
+      if(!selected){
+        selected=new FormData(form).getAll('account');
+        if(!selected.length){selected=null;return;}
+        accounts.hidden=true;movements.hidden=false;money.hidden=false;
+        const intro=document.createElement('p');
+        intro.textContent='Compare recorded contributions and withdrawals with your statements. Purchases and sales using cash already in the account are internal trades.';
+        movements.append(intro);
+        for(const account of selected){
+          const {start,flows}=retirementMovements(history,account);
+          const field=document.createElement('fieldset'), legend=document.createElement('legend');
+          legend.textContent=ACCOUNT_NAMES[account]+(start?' · since '+start:' · recorded movements');
+          field.append(legend);
+          const list=document.createElement('ul');
+          for(const flow of flows){
+            const item=document.createElement('li');
+            item.textContent=flow.date+' · '+String(flow.kind).replaceAll('_',' ')+' · '+cash(flow.total);
+            list.append(item);
+          }
+          if(!flows.length){const item=document.createElement('li');item.textContent='No external movements recorded for this period.';list.append(item);}
+          field.append(list);movements.append(field);
+        }
+        const label=document.createElement('label'), attest=document.createElement('input');
+        attest.type='checkbox';attest.name='attest';attest.required=true;
+        label.append(attest,' I checked actual balances and confirmed all contributions, withdrawals and transfers are recorded.');
+        movements.append(label);submit.textContent='Apply and confirm reconciliation';submit.disabled=true;
+        return;
+      }
+      if(!form.elements.attest.checked)return;
+      saving=true;submit.disabled=true;money.disabled=true;warning.textContent='';
+      try{await commit(selected);finish(true);}
+      catch(error){if(!closed){warning.textContent=error.message;saving=false;money.disabled=false;form.onchange();}}
+    };
+    dialog.querySelector('[data-close]').onclick=()=>{if(!saving)cancel();};
+    money.onclick=()=>{if(!saving){cancel();onMoneyMovements();}};
+    dialog.oncancel=event=>{event.preventDefault();if(!saving)cancel();};
+    signal?.addEventListener('abort',cancel,{once:true});
     document.body.append(dialog);dialog.showModal();
   });
 }

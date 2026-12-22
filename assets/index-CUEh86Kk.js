@@ -1,4 +1,4 @@
-import {planRetirementReview,confirmRetirementReview,showRetirementReview,retirementReviewPending} from './retirement-sync.js';
+import {planRetirementReview,confirmRetirementReview,showRetirementReview,retirementReviewPending,planRetirementConfirmation,retirementMovements} from './retirement-sync.js';
 import {createIntegrationExpirySettings,integrationExpiryStatus,normalizeIntegrationExpiry} from './integration-expiry.js';
 import {createAkSheetControls} from './ak-sheet-controls.js?v=ak-native-values-20261115';
 import {normalizeResearchColumnSettings} from './research-columns.js?v=plan-research-20261115';
@@ -145,24 +145,100 @@ const reviewRetirement=async(automatic=false)=>{
   if(retirementReviewOpen.current||restoring.current)return;
   if(automatic&&(document.visibilityState!=="visible"||document.querySelector("dialog[open]")))return;
   retirementReviewOpen.current=true;
+  const dataRef=qT(n.uid),historyRef=performanceRef(n.uid);
+  const controller=new AbortController();
+  let timer,polling=false,saving=false;
+  const read=async ref=>{
+    const snapshot=await PR(ref);
+    if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites||Xl.currentUser?.uid!==n.uid)throw Error("Wait for your cloud changes to save, then open the review.");
+    return snapshot;
+  };
   try{
-    const snapshot=await PR(qT(n.uid));
-    if(snapshot.metadata.fromCache || !snapshot.exists())throw Error('Connect to the dashboard before reviewing the StocksCafe sync.');
-    const review=planRetirementReview(snapshot.data().retirementStocksCafeDraft,retirementCurrent.current);
+    const snapshot=await read(dataRef);
+    if(!snapshot.exists())throw Error("The portfolio dashboard could not be loaded.");
+    const cloud=snapshot.data(),draft=cloud.retirementStocksCafeDraft,receipt=cloud.retirementStocksCafeReceipt;
+    const review=planRetirementReview(draft,retirementCurrent.current);
+    if(receipt?.capturedAt===review.capturedAt&&review.capturedAt){
+      if(automatic)return;
+      const applied=new Set(receipt.accounts);
+      review.accounts=review.accounts.filter(row=>!applied.has(row.account));
+      if(!review.accounts.length)review.message="This retirement preview has already been reconciled.";
+    }
     if(automatic){
       const seen=retirementSeen.current??Xm(retirementSeenKey);
-      if(document.visibilityState!=="visible"||document.querySelector("dialog[open]")||!retirementReviewPending(review,seen))return;
+      if(receipt?.capturedAt===review.capturedAt||!retirementReviewPending(review,seen))return;
     }
-    const selection=showRetirementReview(review,retirementCurrent.current.privacyMode);
-    if(review.capturedAt){retirementSeen.current=review.capturedAt;try{localStorage.setItem(retirementSeenKey,review.capturedAt);}catch{}}
-    const selected=await selection;
-    if(!selected.length)return;
-    const latest=await PR(qT(n.uid));
-    if(latest.metadata.fromCache || !latest.exists())throw Error('Reconnect before applying the StocksCafe sync.');
-    const saved=latest.data();
-    L(confirmRetirementReview({review,latest:saved.retirementStocksCafeDraft,current:retirementCurrent.current,saved:UR(saved),selected}));
+    const olderHistory=await read(historyRef);
+    const history=olderHistory.exists()?olderHistory.data():{};
+    if(automatic&&(document.visibilityState!=="visible"||document.querySelector("dialog[open]")))return;
+    const commit=async(selected)=>{
+      saving=true;
+      restoring.current=true;
+      try{
+        const [latest,latestHistory]=await Promise.all([read(dataRef),read(historyRef)]);
+        if(!latest.exists())throw Error("The portfolio dashboard could not be loaded.");
+        const saved=latest.data(),latestReceipt=saved.retirementStocksCafeReceipt;
+        if(JSON.stringify(latestReceipt??null)!==JSON.stringify(receipt??null))throw Error("Another device confirmed a retirement preview. Refresh to see the saved reconciliation.");
+        const currentHistory=latestHistory.exists()?latestHistory.data():{};
+        if(selected.some(account=>JSON.stringify(retirementMovements(history,account))!==JSON.stringify(retirementMovements(currentHistory,account))))throw Error("Money movements changed. Close and reopen the review.");
+        const savedState=UR(saved);
+        const files=confirmRetirementReview({review,latest:saved.retirementStocksCafeDraft,current:retirementCurrent.current,saved:savedState,selected});
+        const {next,performance}=planRetirementConfirmation(currentHistory,savedState,files);
+        const prepared=BR(next);
+        const accounts=new Set(files.map(file=>file.account));
+        const newReceipt={capturedAt:review.capturedAt,accounts:[...new Set([...(receipt?.capturedAt===review.capturedAt?receipt.accounts:[]),...accounts])]};
+        // Preserve unrelated holdings and serialize only the approved retirement accounts.
+        const holdings={...saved.holdings},classifications={...saved.classifications};
+        for(const [key,row] of Object.entries(prepared.holdings)){
+          if(!accounts.has(row.importAccount))continue;
+          holdings[key]=row;classifications[key]=prepared.classifications[key];
+        }
+        const cashPositions={...saved.cashPositions},cashImportInfo={...saved.settings?.cashImportInfo};
+        for(const account of accounts){
+          const field=account==="srs"?"srs":"cpf";
+          cashPositions[field]=prepared.cashPositions[field];
+          const info=account==="srs"?"srs":"cpfIs";
+          cashImportInfo[info]=prepared.settings.cashImportInfo[info];
+        }
+        const changes=OR({holdings,classifications,cashPositions,retirementStocksCafeReceipt:newReceipt,
+          settings:{cashImportInfo,lastImportDate:next.lastImportDate}});
+        changes.lastUpdated=CR();
+        const parser=_R(WT);
+        await NR(WT,[
+          wR(parser,"setDoc",dataRef._key,changes,false,{mergeFields:["holdings","classifications","cashPositions","retirementStocksCafeReceipt","settings.cashImportInfo","settings.lastImportDate","lastUpdated"]})
+            .toMutation(dataRef._key,xn.updateTime(latest._document.version)),
+          wR(parser,"setDoc",historyRef._key,OR(performance),false,{merge:true})
+            .toMutation(historyRef._key,latestHistory.exists()?xn.updateTime(latestHistory._document.version):xn.exists(false))
+        ]);
+        window.location.reload();
+      }catch(error){restoring.current=false;throw error;}
+      finally{saving=false;}
+    };
+    const selection=showRetirementReview(review,retirementCurrent.current.privacyMode,{
+      history,commit,signal:controller.signal,onMoneyMovements:()=>document.querySelector('[data-action="money"]')?.click()
+    });
+    if(review.capturedAt){
+      retirementSeen.current=review.capturedAt;
+      try{localStorage.setItem(retirementSeenKey,review.capturedAt);}catch{}
+      timer=window.setInterval(async()=>{
+        if(saving||polling)return;
+        polling=true;
+        try{
+          const remote=(await read(dataRef)).data();
+          if(controller.signal.aborted||saving)return;
+          if(JSON.stringify(remote?.retirementStocksCafeReceipt??null)!==JSON.stringify(receipt??null)){
+            controller.abort();
+            restoring.current=true;
+            window.location.reload();
+          }else if(remote?.retirementStocksCafeDraft?.capturedAt!==review.capturedAt){
+            controller.abort();
+          }
+        }catch{}finally{polling=false;}
+      },3000);
+    }
+    await selection;
   }catch(error){if(!automatic)alert(error.message);}
-  finally{retirementReviewOpen.current=false;}
+  finally{controller.abort();window.clearInterval(timer);retirementReviewOpen.current=false;}
 };
 const retirementCheck=ne.useRef(reviewRetirement);
 retirementCheck.current=reviewRetirement;
