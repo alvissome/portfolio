@@ -19,17 +19,18 @@ export function planRetirementReview(draft,state,now=Date.now()) {
     const entry=entries.length===1?entries[0]:null;
     if (!entry?.text) return {account,issue:entry?.issue??'No verified StocksCafe account data.'};
     try {
-      const file={account,text:entry.text,name:'StocksCafe scheduled sync'};
-      const {holdings,cash}=parseAccountFile(file.text,account);
-      planAccountImports(state,[file]);
+      const file={account,text:entry.text,name:'StocksCafe scheduled sync',source:'stockscafe-retirement-sync'};
+      const {holdings,cash}=parseAccountFile(file.text,account,{allowMissingDividends:true});
+      const {patch}=planAccountImports(state,[file]);
       const existing=new Map(state.holdings.filter(row=>row.accountType===ACCOUNT_TYPES[account]&&!row.exited).map(row=>[row.ticker,row]));
-      const incoming=new Map(holdings.map(row=>[row.ticker,row]));
+      const incoming=new Map(patch.holdings.filter(row=>row.importAccount===account&&!row.exited).map(row=>[row.ticker,row]));
       const changes=[...new Set([...existing.keys(),...incoming.keys()])].sort().flatMap(ticker=>{
         const before=values(existing.get(ticker)), after=values(incoming.get(ticker));
         return JSON.stringify(before)===JSON.stringify(after)?[]:[{ticker,before,after}];
       });
       const previousCash=state.cash[cashField[account]];
-      return {account,changes,previousCash,cash,file,baseline:signature(state,account)};
+      return {account,changes,previousCash,cash,file,baseline:signature(state,account),
+        dividendsUnavailable:holdings.some(row=>!Object.hasOwn(row,'bDiv'))};
     } catch {
       return {account,issue:'The proposed holdings or cash failed dashboard validation.'};
     }
@@ -68,6 +69,11 @@ export function showRetirementReview(review,privacy) {
       const changed=row.file&&(row.changes.length||row.previousCash!==row.cash);
       status.textContent=row.issue??(changed?'Cash '+cash(row.previousCash)+' → '+cash(row.cash):'Holdings and cash match the dashboard.');
       field.append(status);
+      if(row.dividendsUnavailable){
+        const note=document.createElement('p');
+        note.textContent='StocksCafe did not supply all dividend figures. Saved dividend amounts will be kept.';
+        field.append(note);
+      }
       if(changed){
         const list=document.createElement('ul');
         for(const change of row.changes){
