@@ -8,7 +8,7 @@ on:
         description: "Read-only connection to verify"
         type: choice
         default: both
-        options: [both, stockscafe, ibkr, ibkr-trades, stockscafe-trades, trade-reconcile, dashboard-holdings, dashboard-continuity, scheduled-dashboard]
+        options: [both, stockscafe, ibkr, ibkr-trades, stockscafe-trades, trade-reconcile, dashboard-holdings, dashboard-continuity, retirement-preview, scheduled-dashboard]
 
 permissions:
   contents: read
@@ -33,6 +33,7 @@ jobs:
           node-version: '22'
       - name: Verify personal report access
         id: report_access
+        if: ${{ env.SOURCE_MODE != 'retirement-preview' }}
         run: node .github/scripts/portfolio-sync/audit.mjs --source "$AUDIT_SOURCE"
         env:
           AUDIT_SOURCE: ${{ env.SOURCE_MODE == 'scheduled-dashboard' && 'dashboard-continuity' || env.SOURCE_MODE }}
@@ -45,10 +46,19 @@ jobs:
         run: node .github/scripts/portfolio-sync/audit.mjs --source stockscafe
         env:
           STOCKSCAFE_MCP_READ_TOKEN: ${{ secrets.STOCKSCAFE_MCP_READ_TOKEN }}
-      - name: Install personal stage sync dependencies
-        if: ${{ !cancelled() && env.SOURCE_MODE == 'scheduled-dashboard' }}
+      - name: Install personal sync dependencies
+        id: sync_dependencies
+        if: ${{ !cancelled() && (env.SOURCE_MODE == 'scheduled-dashboard' || env.SOURCE_MODE == 'retirement-preview') }}
         run: npm install --no-audit --no-fund
         working-directory: .github/scripts
+      - name: Prepare StocksCafe retirement preview
+        if: ${{ !cancelled() && steps.sync_dependencies.outcome == 'success' }}
+        run: node .github/scripts/portfolio-sync/run-retirement-sync.mjs
+        env:
+          STOCKSCAFE_MCP_READ_TOKEN: ${{ secrets.STOCKSCAFE_MCP_READ_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          RETIREMENT_OWNER_UID: ${{ vars.PORTFOLIO_ALERT_UID || vars.NOTION_PORTFOLIO_UID }}
+          RETIREMENT_OWNER_EMAIL: ${{ secrets.PORTFOLIO_ALERT_OWNER_EMAIL || secrets.PORTFOLIO_ALERT_TO }}
       - name: Sync filled stages and check for an unmatched pilot fill
         if: ${{ !cancelled() && env.SOURCE_MODE == 'scheduled-dashboard' }}
         run: node .github/scripts/portfolio-sync/audit.mjs --source trade-reconcile
