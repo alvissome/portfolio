@@ -9,7 +9,7 @@ const finite=(value,label)=>{
 };
 const optional=(v)=>v==null||v===''||v==='NA'?undefined:finite(v,'optional numeric field');
 const rounded=n=>Math.round((n+Number.EPSILON)*100)/100;
-export function parseAccountFile(text,account) {
+export function parseAccountFile(text,account,{allowMissingDividends=false}={}) {
   if(!Object.hasOwn(ACCOUNT_TYPES,account))throw Error('Select Cash, SRS or CPF for every file.');
   const rows=readPortfolioTSV(text),holdings=[],seen=new Set();
   const suffix={SGX:'.SI',USX:'',HKEX:'.HK',LSE:'.L'};
@@ -24,10 +24,14 @@ export function parseAccountFile(text,account) {
     if(!['SGD','USD','HKD','GBP','EUR','JPY','AUD','CNY'].includes(row.Currency))throw Error('Unsupported currency for '+ticker+'.');
     // Derive dividends entirely from StocksCafe's SGD base-currency figures.
     // Never subtract a native-currency gain or a gain converted at today's FX.
-    const pnl=finite(row.ProfitAndLossPlusDividendInBaseCurrency,ticker+' SGD P&L including dividends');
-    const baseCost=finite(row.CostInBaseCurrency,ticker+' SGD cost'),baseValue=finite(row.ValueInBaseCurrency,ticker+' SGD value');
+    const fields=[row.ProfitAndLossPlusDividendInBaseCurrency,row.CostInBaseCurrency,row.ValueInBaseCurrency];
+    let dividends={};
+    if(!allowMissingDividends||fields.every(value=>value!=null&&value!=='')){
+      const [pnl,baseCost,baseValue]=fields.map((value,index)=>finite(value,ticker+' '+['SGD P&L including dividends','SGD cost','SGD value'][index]));
+      dividends={bDiv:rounded(pnl-(baseValue-baseCost)),bDivMappingVersion:2};
+    }
     const pct=row.DividendPercent?.replace(/%$/,'');
-    holdings.push({ticker,name:row.Name||ticker,shares,currency:row.Currency,average_cost,accountType:ACCOUNT_TYPES[account],importAccount:account,portfolioType:'',bDiv:rounded(pnl-(baseValue-baseCost)),divPct:optional(pct),lastClose:close,exited:false,bDivMappingVersion:2});
+    holdings.push({ticker,name:row.Name||ticker,shares,currency:row.Currency,average_cost,accountType:ACCOUNT_TYPES[account],importAccount:account,portfolioType:'',...dividends,...(!allowMissingDividends||pct?{divPct:optional(pct)}:{}),lastClose:close,exited:false});
   }
   return {holdings,cash:exportedCash(rows)};
 }
@@ -40,7 +44,7 @@ export function planAccountImports(state,files,now=new Date().toISOString()) {
     const content=String(file.text).replace(/^\uFEFF/,'').replace(/\r\n/g,'\n').trim();
     if(contents.has(content))throw Error('The same export appears more than once. Use a separate export for each selected account.');
     contents.add(content);
-    const p=parseAccountFile(file.text,file.account);
+    const p=parseAccountFile(file.text,file.account,{allowMissingDividends:file.source==='stockscafe-retirement-sync'&&file.account!=='cash'});
     if(p.cash===null)p.cash=finite(file.cashIfMissing,'actual cash for '+ACCOUNT_NAMES[file.account]+' (no CASH row in file)');
     if(Math.abs(p.cash*100-Math.round(p.cash*100))>1e-6)throw Error('Use cents for account cash.');
     parsed.push({...p,account:file.account,name:String(file.name||'TSV export'),cashSource:exportedCash(readPortfolioTSV(file.text))===null?'confirmed during import':'StocksCafe CASH row'});
@@ -72,7 +76,7 @@ export function planAccountImports(state,files,now=new Date().toISOString()) {
       if(parsed.some(q=>q.holdings.some(x=>x.ticker===h.ticker&&Math.abs(x.lastClose-h.lastClose)>1e-8)))throw Error('Closing prices differ between files for '+h.ticker+'. Export the accounts together from the same price date.');
       priceCache[h.ticker]={...existing,close:h.lastClose,name:h.name,timestamp:0};
     }
-    summary.push({account:p.account,name:p.name,positions:accountHoldings.length,shares:accountHoldings.reduce((n,h)=>n+h.shares,0),cash:p.cash,dividends:rounded(accountHoldings.reduce((n,h)=>n+h.bDiv,0)),beforeCash:state.cash[field]});
+    summary.push({account:p.account,name:p.name,positions:accountHoldings.length,shares:accountHoldings.reduce((n,h)=>n+h.shares,0),cash:p.cash,dividends:rounded(accountHoldings.reduce((n,h)=>n+(h.bDiv??0),0)),beforeCash:state.cash[field]});
   }
   for(const h of holdings){if(holdings.some(x=>x.ticker===h.ticker&&x.currency!==h.currency))throw Error('The same ticker has conflicting trading currencies across accounts.');}
   if(new Set(holdings.map(holdingKey)).size!==holdings.length)throw Error('Duplicate ticker/account positions remain. Review the account exports before importing.');

@@ -48,8 +48,8 @@ function cashAmount(holdings,summary) {
     }
   }
   for (const row of summary) {
-    if ((row.basecurrency??row.reportingcurrency)==='SGD') {
-      const balance=row.cashbalanceinbasecurrency??row.cashbalance;
+    if (String(row.basecurrency??row.reportingcurrency??row.currency??'').trim().toUpperCase()==='SGD') {
+      const balance=row.cashbalanceinbasecurrency??row.cashbalance??row.endingcash;
       if (typeof balance==='number'||typeof balance==='string') values.push(balance);
     }
     for (const source of [row.nativecashbalances,row.cashbalances,row.cashbalance]) {
@@ -94,7 +94,7 @@ export async function readRetirementDraft(client,now=new Date().toISOString()) {
       const rows=positions.map(row=>keys.map(key=>key==='Exchange' && row[key]==='XUSX'?'USX':row[key]));
       // Validate holding data before considering the cash balance.
       const holdingsText=[keys,...rows].map(row=>row.map(quote).join('\t')).join('\n');
-      parseAccountFile(holdingsText,account);
+      parseAccountFile(holdingsText,account,{allowMissingDividends:true});
       let cash;
       try {cash=cashAmount(holdings,summary);} catch(error) {issue=error.message;throw error;}
       if (!baseCurrencies.size && positions.some(row=>row.Currency!=='SGD')) {

@@ -40,3 +40,22 @@ test('conflicting StocksCafe cash evidence blocks application',async()=>{
   const draft=await readRetirementDraft(mock({conflicting:true}));
   assert.match(draft.entries[0].issue,/conflicting SGD cash/);
 });
+
+test('missing dividend reporting retains dashboard dividends while reviewing a changed quantity',async()=>{
+  const client=mock();
+  const read=client.read;
+  client.read=async(name,args)=>{
+    const result=await read(name,args);
+    if(name==='get_holdings')for(const row of result.structuredContent.holdings){
+      delete row.costInBaseCurrency;
+      delete row.valueInBaseCurrency;
+      delete row.profitAndLossPlusDividendInBaseCurrency;
+    }
+    return result;
+  };
+  const saved={...state,holdings:[{ticker:'FUND.SI',accountType:'Retirement - SRS',importAccount:'srs',
+    shares:8,currency:'SGD',average_cost:9,bDiv:23}]};
+  const review=planRetirementReview(await readRetirementDraft(client),saved);
+  assert.equal(review.accounts[0].dividendsUnavailable,true);
+  assert.deepEqual(review.accounts[0].changes[0].after,[12,'SGD',9,23]);
+});
