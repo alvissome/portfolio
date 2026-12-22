@@ -38,6 +38,11 @@ export function planRetirementReview(draft,state,now=Date.now()) {
   return {accounts,capturedAt:draft.capturedAt};
 }
 
+export function retirementReviewPending(review,seen) {
+  return Boolean(review.capturedAt && review.capturedAt!==seen &&
+    review.accounts.some(row=>row.issue||row.changes.length>0||row.previousCash!==row.cash));
+}
+
 export function confirmRetirementReview({review,latest,current,saved,selected}) {
   if (!review.capturedAt || latest?.capturedAt!==review.capturedAt || planRetirementReview(latest,current).message) {
     throw Error('The StocksCafe preview has changed. Open a new review.');
