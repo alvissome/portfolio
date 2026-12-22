@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readRetirementDraft} from '../.github/scripts/portfolio-sync/retirement-source.mjs';
-import {confirmRetirementReview,planRetirementReview} from '../assets/retirement-sync.js';
+import {confirmRetirementReview,planRetirementReview,retirementReviewPending} from '../assets/retirement-sync.js';
 
 const scopes=[{id:'srs',name:'CPF-SRS'},{id:'cpf',name:'CPF-IS'}];
 const schema={inputSchema:{properties:{labelId:{type:'string'}}}};
@@ -58,4 +58,14 @@ test('missing dividend reporting retains dashboard dividends while reviewing a c
   const review=planRetirementReview(await readRetirementDraft(client),saved);
   assert.equal(review.accounts[0].dividendsUnavailable,true);
   assert.deepEqual(review.accounts[0].changes[0].after,[12,'SGD',9,23]);
+});
+
+test('automatic review opens once per preview with differences or validation issues',()=>{
+  const capturedAt='2026-12-22T07:00:00Z';
+  const changed={capturedAt,accounts:[{changes:[],previousCash:1,cash:2}]};
+  assert.equal(retirementReviewPending(changed,null),true);
+  assert.equal(retirementReviewPending(changed,capturedAt),false);
+  assert.equal(retirementReviewPending({capturedAt,accounts:[{changes:[],previousCash:1,cash:1}]},null),false);
+  assert.equal(retirementReviewPending({capturedAt,accounts:[{issue:'Missing balance'}]},null),true);
+  assert.equal(retirementReviewPending({accounts:[],message:'Preview expired'},null),false);
 });
