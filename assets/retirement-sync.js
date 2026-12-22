@@ -31,8 +31,8 @@ export function planRetirementReview(draft,state,now=Date.now()) {
       const previousCash=state.cash[cashField[account]];
       return {account,changes,previousCash,cash,file,baseline:signature(state,account),
         dividendsUnavailable:holdings.some(row=>!Object.hasOwn(row,'bDiv'))};
-    } catch {
-      return {account,issue:'The proposed holdings or cash failed dashboard validation.'};
+    } catch (error) {
+      return {account,issue:error.message};
     }
   });
   return {accounts,capturedAt:draft.capturedAt};
