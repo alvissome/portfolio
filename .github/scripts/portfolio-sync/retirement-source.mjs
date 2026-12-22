@@ -19,21 +19,23 @@ const columns={
 const normalize=row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key.toLowerCase().replace(/[^a-z0-9]/g,''),value]));
 const labelName=label=>label.trim().replace(/^\|\s*/,'');
 const quote=value=>'"'+String(value??'').replaceAll('"','""')+'"';
+const tickerOf=row=>columns.Symbol.map(key=>row[key]).find(value=>typeof value==='string'&&value.trim());
 
 function isPartial(value) {
   if (!value || typeof value!=='object') return false;
   const fields=normalize(value);
-  return fields.hasmore===true || Boolean(fields.nextcursor||fields.nextpage)
+  return fields.hasmore===true || Boolean(fields.nextcursor)
     || Object.values(value).some(isPartial);
 }
 
-async function scopedRows(client,tools,name,portfolio,labels) {
+async function scopedRows(client,tools,name,portfolio) {
   for (const {args} of scopeCandidates(tools.get(name),portfolio)) {
     const response=await client.read(name,args).catch(()=>null);
     const payload=response?.structuredContent ? {structuredContent:response.structuredContent} : response;
-    if (dataPayloads(payload).some(isPartial)) throw Error('StocksCafe returned a partial list.');
-    const rows=partitionByPortfolio(payload,labels).get(portfolio);
-    if (rows.length) return rows.map(normalize);
+    if (name==='get_holdings' && dataPayloads(payload).some(isPartial)) continue;
+    const rows=partitionByPortfolio(payload,[portfolio]).get(portfolio).map(normalize);
+    if (name==='get_holdings' && !rows.some(tickerOf)) continue;
+    if (rows.length) return rows;
   }
   return [];
 }
@@ -74,15 +76,19 @@ export async function readRetirementDraft(client,now=new Date().toISOString()) {
     const [portfolio]=matches;
     let issue='StocksCafe holdings could not be verified.';
     try {
-      const holdings=await scopedRows(client,tools,'get_holdings',portfolio,labels);
-      const summary=await scopedRows(client,tools,'get_portfolio_summary',portfolio,labels);
+      const holdings=await scopedRows(client,tools,'get_holdings',portfolio);
+      const summary=await scopedRows(client,tools,'get_portfolio_summary',portfolio);
       const positions=holdings.map(row=>Object.fromEntries(Object.entries(columns).map(([column,aliases])=>
         [column,aliases.map(alias=>row[alias]).find(value=>value!==undefined&&value!==null&&value!=='')])))
         .filter(row=>row.Symbol&&row.Symbol.toUpperCase()!=='CASH');
       const counts=summary.map(row=>row.holdingscount??row.positioncount??row.numberofholdings).filter(value=>value!=null);
-      if ((!positions.length && !counts.length) || counts.some(count=>Number(count)!==positions.length)) throw Error(issue);
-      const baseCurrencies=new Set([...holdings,...summary].map(row=>row.basecurrency??row.reportingcurrency).filter(Boolean));
-      if (baseCurrencies.size && (baseCurrencies.size!==1 || !baseCurrencies.has('SGD'))) throw Error(issue);
+      if (!positions.length && (!counts.length || counts.some(count=>Number(count)!==0))) throw Error(issue);
+      const baseCurrencies=new Set([...holdings,...summary].map(row=>row.basecurrency??row.reportingcurrency)
+        .filter(value=>typeof value==='string'&&/^[A-Z]{3}$/i.test(value.trim())).map(value=>value.trim().toUpperCase()));
+      if (baseCurrencies.size && (baseCurrencies.size!==1 || !baseCurrencies.has('SGD'))) {
+        issue='StocksCafe reported a conflicting base currency.';
+        throw Error(issue);
+      }
       issue='StocksCafe is missing required holding details or returned conflicting positions.';
       const keys=Object.keys(columns);
       const rows=positions.map(row=>keys.map(key=>key==='Exchange' && row[key]==='XUSX'?'USX':row[key]));
